@@ -135,6 +135,8 @@ tbody tr{cursor:pointer}
 .core-main.c-mana,.core-sub .c-mana{color:#7bc8ff}
 .core-main.c-crit,.core-sub .c-crit{color:#ff7b7b}
 .core-sub{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.core-sub.wrap{white-space:normal;line-height:1.5;overflow:visible}
+.core-sub.wrap>span{white-space:nowrap}
 .core-sub span{opacity:.95}
 .core-sub .dot{margin:0 4px;color:#5f5480}
 .core-none{color:#5f5480;font-size:12px}
@@ -150,6 +152,9 @@ tbody tr{cursor:pointer}
 .chip.src.manual{color:#ffd58a;border-color:#7a5a1e}
 .price-cell{font-weight:600;color:var(--gold);white-space:nowrap}
 .price-cell.ex{font-weight:400;font-size:11px;color:var(--muted)}
+.price-main{display:inline-flex;align-items:center;gap:5px}
+.cur-ico{width:19px;height:19px;object-fit:contain;flex:0 0 auto;display:inline-block}
+.price-main .cur-ico{width:20px;height:20px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.55))}
 .time-cell{white-space:nowrap;color:#cfc6e6;font-variant-numeric:tabular-nums}
 .time-cell.unknown{color:var(--muted)}
 .row-btn{
@@ -195,14 +200,34 @@ footer{color:var(--muted);font-size:12px;line-height:1.7;margin-top:18px;padding
 @media (max-width:560px){.row2,.row3{grid-template-columns:1fr}}
 
 /* detail */
-.detail-top{display:flex;gap:14px;align-items:flex-start;margin-bottom:10px}
+.detail-top{display:flex;gap:14px;align-items:flex-start;margin-bottom:10px;flex-wrap:wrap}
 .detail-icon{width:64px;height:64px;object-fit:contain;background:#141024;border:1px solid #2f254d;border-radius:10px;padding:4px;flex:0 0 auto}
+.detail-title{flex:1;min-width:0}
 .detail-title h3{margin:0;font-size:18px;color:#fff}
 .detail-title .tl{font-size:13px;color:#d4c9ef;margin-top:2px}
 .detail-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
-.detail-meta{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 14px;background:#171227;border:1px solid #2c2348;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:12px}
-.detail-meta .k{color:var(--muted);font-size:11px}
-.detail-meta .v{color:#fff;font-size:13px;word-break:break-word}
+.detail-deal{
+  flex:0 0 auto;margin-left:auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end;
+  background:#171227;border:1px solid #2c2348;border-radius:10px;padding:8px 12px;font-size:12px;
+}
+.detail-deal .deal-price{
+  display:inline-flex;align-items:center;gap:6px;color:var(--gold);font-size:21px;font-weight:700;line-height:1.2;
+  white-space:nowrap;font-variant-numeric:tabular-nums;text-shadow:0 0 14px rgba(255,196,64,.22);
+}
+.detail-deal .deal-price .cur-ico{width:25px;height:25px;filter:drop-shadow(0 0 6px rgba(255,196,64,.35))}
+.detail-deal .deal-sub{color:#9a90b5;font-size:11px;line-height:1.35;white-space:nowrap;font-variant-numeric:tabular-nums}
+.detail-deal .deal-time{color:#a99cc9;font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums}
+.meta-strip{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 6px}
+.meta-chip{
+  display:inline-flex;align-items:center;gap:7px;background:#1a1430;border:1px solid #33294f;
+  border-radius:9px;padding:4px 10px;font-size:12.5px;line-height:1.4;max-width:100%;
+}
+.meta-chip .mk{color:#9a8fc0;font-size:11px;white-space:nowrap}
+.meta-chip .mv{font-weight:600;color:#f3eeff;word-break:break-word}
+@media (max-width:560px){
+  .detail-deal{margin-left:0;align-items:flex-start;width:100%}
+  .detail-deal .deal-price{white-space:normal}
+}
 .mods-block{margin:8px 0;border:1px solid #2e2549;border-radius:9px;overflow:hidden}
 .mods-title{background:#231b3b;padding:5px 10px;font-size:12px;color:#c9b8f5;letter-spacing:.3px}
 .mods-body{padding:6px 10px;font-family:Consolas,"Courier New",monospace;font-size:12px;color:#cfe3ff;line-height:1.65}
