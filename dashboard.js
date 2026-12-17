@@ -25,16 +25,56 @@
   var filtersInitialized = false;
   var deletedIds = {};
 
-  /* 赛季修正：补齐空赛季；把旧版误用 API league 名当赛季的记录（如 Conquerors of Wraeclast / Early Access）迁回当前赛季 */
-  function fixSeasonRecord(s, curSeason) {
+  /* 判定当前联赛：取最新一条自动记录的 rawItem.league（没有则用汇率来源的 league），并记录当前联赛最早成交时间 */
+  function leagueContext(sales, st) {
+    var latestLeague = '', latestTime = -1;
+    var list = Array.isArray(sales) ? sales : [];
+    list.forEach(function (s) {
+      if (!s || s.source === 'manual') return;
+      var lg = s.rawItem && typeof s.rawItem.league === 'string' ? s.rawItem.league.trim() : '';
+      if (!lg) return;
+      var t = Number(s.time) || 0;
+      if (t > latestTime) { latestTime = t; latestLeague = lg; }
+    });
+    var curLeague = latestLeague || (st && st.rateMeta && typeof st.rateMeta.league === 'string' ? st.rateMeta.league.trim() : '');
+    var start = Infinity;
+    if (curLeague) {
+      list.forEach(function (s) {
+        if (!s || s.source === 'manual') return;
+        var lg = s.rawItem && typeof s.rawItem.league === 'string' ? s.rawItem.league.trim() : '';
+        if (lg === curLeague) {
+          var t = Number(s.time) || 0;
+          if (t < start) start = t;
+        }
+      });
+    }
+    return { league: curLeague, start: start };
+  }
+
+  /* 赛季修正（只改自动抓取的记录，手动指定的赛季不动）：
+   * - 空赛季：旧联赛记录归入该联赛赛季，当前联赛记录归入当前赛季；
+   * - 赛季写成“当前联赛名”（如 Conquerors of Wraeclast）→ 当前赛季（1.0）；
+   * - 被 v1.10.1 误并入当前赛季的更早联赛记录（league 不同且成交时间早于当前联赛最早记录，如 Early Access）→ 还原为该联赛赛季。
+   */
+  function fixSeasonRecord(s, curSeason, ctx) {
     if (!s) return false;
     var changed = false;
     var old = typeof s.season === 'string' ? s.season.trim() : '';
     var league = s.rawItem && typeof s.rawItem.league === 'string' ? s.rawItem.league.trim() : '';
-    if (!old) { s.season = curSeason; changed = true; }
-    else if (old !== s.season) { s.season = old; changed = true; }
-    if (s.season !== curSeason && s.source !== 'manual' && !/^\d/.test(s.season) && league && s.season === league) {
+    var curLeague = ctx && ctx.league ? ctx.league : '';
+    var curStart = ctx && ctx.start != null ? ctx.start : Infinity;
+    var auto = s.source !== 'manual';
+    if (!old) {
+      s.season = (auto && league && curLeague && league !== curLeague) ? league : curSeason;
+      return true;
+    }
+    if (old !== s.season) { s.season = old; changed = true; }
+    if (!auto || !league || !curLeague || s.seasonManual) return changed;
+    if (league === curLeague && old === league && old !== curSeason) {
       s.season = curSeason;
+      changed = true;
+    } else if (league !== curLeague && old === curSeason && (Number(s.time) || 0) < curStart) {
+      s.season = league;
       changed = true;
     }
     return changed;
@@ -506,14 +546,16 @@
     if (typeof updateLangUI === 'function') updateLangUI();
     /* 旧记录缺赛季 / 旧版误用 league 名作赛季：统一修正并回写（先取最新存储，避免覆盖并发抓取的新记录） */
     var seasonBackfill = false;
+    var sctx = leagueContext(state.sales, state.settings);
     state.sales.forEach(function (s) {
-      if (fixSeasonRecord(s, curSeason)) seasonBackfill = true;
+      if (fixSeasonRecord(s, curSeason, sctx)) seasonBackfill = true;
     });
     if (seasonBackfill) {
       try {
         var fresh = await store.get('sales');
         if (Array.isArray(fresh.sales)) {
-          fresh.sales.forEach(function (s) { fixSeasonRecord(s, curSeason); });
+          var fctx = leagueContext(fresh.sales, state.settings);
+          fresh.sales.forEach(function (s) { fixSeasonRecord(s, curSeason, fctx); });
           state.sales = fresh.sales;
         }
         await store.set({ sales: state.sales });
@@ -2030,6 +2072,7 @@
     if ($('edSeason')) {
       var sea = $('edSeason').value.trim();
       s.season = sea || state.settings.currentSeason || DEFAULT_SEASON;
+      s.seasonManual = true;
     }
     s.buyer = $('edBuyer').value.trim();
     s.note = $('edNote').value.trim();

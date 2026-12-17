@@ -19,18 +19,59 @@ chrome.action.onClicked.addListener(function () {
   try { chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') }); } catch (e) { /* ignore */ }
 });
 
-/* 自动入库统一归入「当前赛季」；旧版本曾把 API 的 league 名误写成赛季，这里一并迁回当前赛季 */
-function fixAutoSeason(s, curSeason) {
+/* 当前联赛 = 最新一条自动记录的 rawItem.league（无则回落到汇率来源 league） */
+function leagueContext(sales, st) {
+  var latestLeague = '', latestTime = -1;
+  var list = Array.isArray(sales) ? sales : [];
+  for (var i = 0; i < list.length; i++) {
+    var x = list[i];
+    if (!x || x.source === 'manual' || !x.rawItem) continue;
+    var lg = typeof x.rawItem.league === 'string' ? x.rawItem.league.trim() : '';
+    if (!lg) continue;
+    var t = Number(x.time) || 0;
+    if (t > latestTime) { latestTime = t; latestLeague = lg; }
+  }
+  var curLeague = latestLeague || (st && st.rateMeta && typeof st.rateMeta.league === 'string' ? st.rateMeta.league.trim() : '');
+  var start = Infinity;
+  if (curLeague) {
+    for (var j = 0; j < list.length; j++) {
+      var y = list[j];
+      if (!y || y.source === 'manual' || !y.rawItem) continue;
+      var ly = typeof y.rawItem.league === 'string' ? y.rawItem.league.trim() : '';
+      if (ly === curLeague) {
+        var ty = Number(y.time) || 0;
+        if (ty < start) start = ty;
+      }
+    }
+  }
+  return { league: curLeague, start: start };
+}
+
+/* 自动入库赛季修正：
+ * - 当前联赛名（如 Conquerors of Wraeclast）→ 当前赛季；
+ * - 其他联赛（如 Early Access）保持独立赛季，早期被误并入当前赛季的记录按其 league 还原；
+ * - 手动记录、手动改过赛季（seasonManual）的记录不改。 */
+function fixAutoSeason(s, curSeason, ctx) {
   if (!s) return false;
+  var changed = false;
   var old = typeof s.season === 'string' ? s.season.trim() : '';
   var league = s.rawItem && typeof s.rawItem.league === 'string' ? s.rawItem.league.trim() : '';
-  if (!old) { s.season = curSeason; return true; }
-  if (old !== s.season) { s.season = old; return true; }
-  if (old !== curSeason && s.source !== 'manual' && !/^\d/.test(old) && league && old === league) {
-    s.season = curSeason;
+  var curLeague = ctx && ctx.league ? ctx.league : '';
+  var curStart = ctx && ctx.start != null ? ctx.start : Infinity;
+  if (!old) {
+    s.season = (s.source !== 'manual' && league && curLeague && league !== curLeague) ? league : curSeason;
     return true;
   }
-  return false;
+  if (old !== s.season) { s.season = old; changed = true; }
+  if (s.source === 'manual' || !league || !curLeague || s.seasonManual) return changed;
+  if (league === curLeague && old === league && old !== curSeason) {
+    s.season = curSeason;
+    changed = true;
+  } else if (league !== curLeague && old === curSeason && (Number(s.time) || 0) < curStart) {
+    s.season = league;
+    changed = true;
+  }
+  return changed;
 }
 
 /* 串行处理 ingest：避免多个响应并发 read-modify-write 互相覆盖丢记录 */
@@ -45,10 +86,7 @@ async function doIngest(msg) {
   var migrated = 0;
   for (var i = 0; i < existing.length; i++) {
     var rec = existing[i];
-    if (rec && rec.id) {
-      if (fixAutoSeason(rec, curSeason)) migrated++;
-      map.set(rec.id, rec);
-    }
+    if (rec && rec.id) map.set(rec.id, rec);
   }
   var added = 0;
   var sales = Array.isArray(msg.sales) ? msg.sales : [];
@@ -59,6 +97,11 @@ async function doIngest(msg) {
       map.set(s.id, s);
       added++;
     }
+  }
+  var all = Array.from(map.values());
+  var ctx = leagueContext(all, st);
+  for (var k = 0; k < all.length; k++) {
+    if (fixAutoSeason(all[k], curSeason, ctx)) migrated++;
   }
   if (added > 0 || migrated > 0) {
     var merged = Array.from(map.values()).sort(function (a, b) { return (b.time || 0) - (a.time || 0); });
