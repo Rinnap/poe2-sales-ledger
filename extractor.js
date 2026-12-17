@@ -797,7 +797,231 @@
     return out;
   }
   
-  if (typeof module !== 'undefined') module.exports = { modZh: modZh, cleanMarkup: cleanMarkup };
+  /* ---------- 词条中文 → 英文（英文界面显示国服中文词条 / 中文文本） ---------- */
+  /* 与上面的 modZh 相反：把中文词条还原成 PoE 官方英文措辞；原文是英文时原样返回。 */
+  var EN_ELEM = { '火焰': 'Fire', '冰霜': 'Cold', '闪电': 'Lightning', '物理': 'Physical', '混沌': 'Chaos', '全元素': 'All Elements', '所有元素': 'All Elements' };
+  var EN_COND = {
+    '武艺武器': 'Martial Weapon', '法杖或长杖': 'Wand or Staff', '全部装备': 'All Equipment',
+    '护甲': 'Armour', '胸甲': 'Body Armour', '头盔': 'Helmet', '手套': 'Gloves', '靴子': 'Boots',
+    '盾牌': 'Shield', '法器': 'Focus', '圆盾': 'Buckler', '弓': 'Bow', '弩': 'Crossbow',
+    '剑': 'Sword', '斧': 'Axe', '锤': 'Mace', '匕首': 'Dagger', '长矛': 'Spear',
+    '长棍': 'Quarterstaff', '法杖': 'Wand', '长杖': 'Staff', '权杖': 'Sceptre',
+    '双手剑': 'Two Hand Sword', '单手剑': 'One Hand Sword', '羁绊': 'Bonded'
+  };
+
+  var EN_PHRASE = (function () {
+    var map = {};
+    /* 从 modZh 的英文 → 中文短语表反向生成 */
+    Object.keys(ZH_INC).forEach(function (en) {
+      var zh = ZH_INC[en];
+      if (zh && !map[zh]) map[zh] = en;
+    });
+    var extra = {
+      '最大生命': 'maximum Life', '最大魔力': 'maximum Mana', '最大能量护盾': 'maximum Energy Shield',
+      '所有元素抗性': 'all Elemental Resistances', '所有属性': 'all Attributes',
+      '火焰抗性': 'Fire Resistance', '冰霜抗性': 'Cold Resistance', '闪电抗性': 'Lightning Resistance', '混沌抗性': 'Chaos Resistance',
+      '冰霜与混沌抗性': 'Cold and Chaos Resistances', '火焰与混沌抗性': 'Fire and Chaos Resistances',
+      '闪电与混沌抗性': 'Lightning and Chaos Resistances', '火焰与冰霜抗性': 'Fire and Cold Resistances',
+      '护甲、闪避和能量护盾': 'Armour, Evasion and Energy Shield', '护甲和闪避': 'Armour and Evasion',
+      '护甲': 'Armour', '闪避值': 'Evasion Rating', '闪避': 'Evasion', '能量护盾': 'Energy Shield',
+      '攻击速度': 'Attack Speed', '施法速度': 'Cast Speed', '移动速度': 'Movement Speed', '动作速度': 'Action Speed',
+      '技能效果持续时间': 'Skill Effect Duration', '护符效果持续时间': 'Charm Effect Duration', '感电持续时间': 'Shock Duration',
+      '魔力回复率': 'Mana Regeneration Rate', '生命回复率': 'Life Regeneration rate', '能量护盾回复率': 'Energy Shield Recharge Rate',
+      '晕眩累积': 'Stun Buildup', '冰冻累积': 'Freeze Buildup', '定身累积': 'Immobilisation Buildup',
+      '暴击伤害加成': 'Critical Damage Bonus', '法术暴击伤害加成': 'Critical Spell Damage Bonus',
+      '暴击率': 'Critical Hit Chance', '法术暴击率': 'Critical Hit Chance for Spells',
+      '格挡率': 'Block chance', '命中值': 'Accuracy Rating', '精魂': 'Spirit',
+      '物理伤害': 'Physical Damage', '火焰伤害': 'Fire Damage', '冰霜伤害': 'Cold Damage', '闪电伤害': 'Lightning Damage',
+      '混沌伤害': 'Chaos Damage', '元素伤害': 'Elemental Damage', '法术伤害': 'Spell Damage',
+      '投射物伤害': 'Projectile Damage', '图腾伤害': 'Totem Damage', '陷阱伤害': 'Trap Damage',
+      '范围效果': 'Area of Effect', '存在范围效果': 'Presence Area of Effect',
+      '力量': 'Strength', '敏捷': 'Dexterity', '智力': 'Intelligence', '执政官': 'Archon',
+      '生命': 'Life', '魔力': 'Mana', '法术': 'Spell', '近战': 'Melee', '投射物': 'Projectile',
+      '图腾': 'Totem', '陷阱': 'Trap', '召唤物': 'Minions', '召唤生物': 'Minions', '召唤': 'Minion',
+      '战旗': 'Banner', '先驱': 'Herald', '碎片': 'Fragment', '印记': 'Mark', '药剂': 'Flask', '护符': 'Charm',
+      '攻击': 'Attack', '伤害': 'Damage', '技能': 'Skill', '技能等级': 'Skill Levels',
+      '晕眩': 'Stun', '冰冻': 'Freeze', '感电': 'Shock', '毒素': 'Poison', '冰缓': 'Chill', '流血': 'Bleeding',
+      '暴击': 'Critical', '抗性': 'Resistance', '元素': 'Elemental', '物理': 'Physical',
+      '火焰': 'Fire', '冰霜': 'Cold', '闪电': 'Lightning', '混沌': 'Chaos',
+      '持续时间': 'Duration', '几率': 'Chance', '速度': 'Rate', '每秒': 'per second', '敌人': 'Enemies', '玩家': 'Players',
+      '你': 'you', '周围': 'nearby', '物品稀有度': 'Item Rarity', '物品数量': 'Item Quantity', '稀有度': 'Rarity',
+      '掉落': 'Drop', '光环': 'Aura', '诅咒': 'Curse', '异常状态': 'Ailments', '能量球': 'Charge', '格挡': 'Block',
+      '属性需求': 'Attribute Requirements', '插槽绑定': 'Socket-bound', '所有': 'all',
+      '提高': 'increased', '降低': 'reduced', '总增': 'more', '增加': 'increased', '最大': 'maximum',
+      '亵渎': 'Desecrated', '工艺': 'Crafted', '分裂': 'Fractured', '烙印': 'Fractured',
+      '前缀': 'Prefix', '后缀': 'Suffix', '固有': 'Implicit', '附魔': 'Enchant', '符文': 'Rune',
+      '羁绊': 'Bonded', '武艺武器': 'Martial Weapon', '法杖或长杖': 'Wand or Staff', '全部装备': 'All Equipment',
+      '胸甲': 'Body Armour', '头盔': 'Helmet', '手套': 'Gloves', '靴子': 'Boots', '盾牌': 'Shield', '法器': 'Focus',
+      '圆盾': 'Buckler', '弓': 'Bow', '弩': 'Crossbow', '剑': 'Sword', '斧': 'Axe', '锤': 'Mace', '匕首': 'Dagger',
+      '长矛': 'Spear', '长棍': 'Quarterstaff', '法杖': 'Wand', '长杖': 'Staff', '权杖': 'Sceptre',
+      '双手剑': 'Two Hand Sword', '单手剑': 'One Hand Sword',
+      '药剂的生命回复量': 'Life Recovery from Flasks', '护符充能消耗': 'Charm Charges used',
+      '你造成的感电幅度': 'Magnitude of Shock you inflict', '你造成的毒素幅度': 'Magnitude of Poison you inflict',
+      '曝露效果': 'Exposure Effect', '生命偷取量': 'amount of Life Leeched', '完全击碎护甲的效果': 'effect of Fully Broken Armour',
+      '攻击和施法速度': 'Attack and Cast Speed', '攻击与施法速度': 'Attack and Cast Speed',
+      '护甲、闪避和能量护盾': 'Armour, Evasion and Energy Shield'
+    };
+    Object.keys(extra).forEach(function (zh) { map[zh] = extra[zh]; });
+    return map;
+  })();
+
+  var EN_KEYS = Object.keys(EN_PHRASE).sort(function (a, b) { return b.length - a.length; });
+
+  function enResidual(phrase) {
+    var s = String(phrase == null ? '' : phrase);
+    if (!hasCJK(s)) return s;
+    if (Object.prototype.hasOwnProperty.call(EN_PHRASE, s)) return EN_PHRASE[s];
+    var out = s;
+    for (var i = 0; i < EN_KEYS.length; i++) {
+      var k = EN_KEYS[i];
+      if (out.indexOf(k) !== -1) out = out.split(k).join(' ' + EN_PHRASE[k] + ' ');
+    }
+    out = out.replace(/、/g, ', ').replace(/，/g, ', ').replace(/和/g, ' and ');
+    return out.replace(/\s+/g, ' ').replace(/\s+([,.;:])/g, '$1').replace(/,\s*,/g, ',').trim();
+  }
+
+  function enElem(e) {
+    var k = String(e || '').replace(/伤害$/, '').trim();
+    return EN_ELEM[k] || enResidual(k);
+  }
+
+  function enVerb(v) {
+    return v === '降低' ? 'reduced' : v === '总增' ? 'more' : 'increased';
+  }
+
+  var EN_RULES = [
+    [/^免疫(.+)$/, function (m, x) { return 'Immune to ' + (EN_PHRASE[x] || enResidual(x)); }],
+    [/^无法被冰冻$/, 'Cannot be Frozen'],
+    [/^插槽绑定$/, 'Socket-bound'],
+    [/^拥有\s*(\d+)\s*个护符槽$/, function (m, n) { return 'Has ' + n + ' Charm Slot' + (n === '1' ? '' : 's'); }],
+    [/^可额外拥有\s*(\d+)\s*条工艺词缀$/, 'Can have $1 additional Crafted Modifier'],
+    [/^每秒回复\s*([\d.]+)\s*生命$/, '$1 Life Regeneration per second'],
+    [/^击杀时回复\s*([\d.]+)%\s*(?:的)?最大生命$/, 'Recover $1% of maximum Life on Kill'],
+    [/^被敌人击中前回复已损失生命的\s*([\d.]+)%$/, 'Recover $1% of Missing Life before being Hit by an Enemy'],
+    [/^每击杀一个敌人获得\s*([\d.]+)\s*(生命|魔力)$/, function (m, n, k) { return 'Gain ' + n + ' ' + (k === '生命' ? 'Life' : 'Mana') + ' per enemy killed'; }],
+    [/^被敌人击中时获得\s*([\d.]+)\s*怒气$/, 'Gain $1 Rage when Hit by an Enemy'],
+    [/^近战击中时获得\s*([\d.]+)\s*怒气$/, 'Gain $1 Rage on Melee Hit'],
+    [/^获得相当于闪避值\s*([\d.]+)%\s*的偏转值$/, 'Gain Deflection Rating equal to $1% of Evasion Rating'],
+    [/^(.+?)恢复期流逝加快\s*([\d.]+)%$/, function (m, k, n) { return enResidual(k) + ' recovery period expires ' + n + '% faster'; }],
+    [/^伤害性异常状态造成伤害的速度加快\s*([\d.]+)%$/, 'Damaging Ailments deal damage $1% faster'],
+    [/^危险物有\s*([\d.]+)%\s*超越几率重新装填$/, 'Hazards have $1% Surpassing Chance to Rearm'],
+    [/^获得元素伤害\s*([\d.]+)%\s*的额外(.+?)伤害$/, function (m, n, e) { return 'Gain ' + n + '% of Elemental Damage as Extra ' + enElem(e) + ' Damage'; }],
+    [/^获得\s*([\d.]+)%\s*伤害的额外(.+?)伤害$/, function (m, n, e) { return 'Gain ' + n + '% of Damage as Extra ' + enElem(e) + ' Damage'; }],
+    [/^获得相当于\s*([\d.]+)%\s*伤害的额外所有元素伤害$/, 'Gain $1% of Damage as Extra Damage of all Elements'],
+    [/^吸取\s*([\d.]+)%\s*物理(攻击)?伤害作为(生命|魔力)$/, function (m, n, atk, k) { return 'Leech ' + n + '% of Physical' + (atk ? ' Attack' : '') + ' Damage as ' + (k === '生命' ? 'Life' : 'Mana'); }],
+    [/^获得能量球时，?\s*有\s*([\d.]+)%\s*几率额外获得\s*1\s*个随机能量球$/, '$1% chance to gain an additional random Charge when you gain a Charge'],
+    [/^收集元素灌注时，?\s*有\s*([\d.]+)%\s*几率额外获得\s*1\s*个同类型元素灌注$/, '$1% chance when collecting an Elemental Infusion to gain an additional Elemental Infusion of the same type'],
+    [/^([\d.]+)%\s*的伤害在扣除生命前先由魔力承受$/, '$1% of Damage is taken from Mana before Life'],
+    [/^承受的元素伤害有\s*([\d.]+)%\s*回复为(能量护盾|魔力|生命)$/, function (m, n, k) { return n + '% of Elemental Damage taken Recouped as ' + EN_PHRASE[k]; }],
+    [/^承受的伤害有\s*([\d.]+)%\s*回复为(能量护盾|魔力|生命)$/, function (m, n, k) { return n + '% of Damage taken Recouped as ' + EN_PHRASE[k]; }],
+    [/^药剂的\s*([\d.]+)%\s*回复立即生效$/, '$1% of Flask Recovery applied Instantly'],
+    [/^药剂每秒获得\s*([\d.]+)\s*点充能$/, 'Flasks gain $1 charges per Second'],
+    [/^感电几率提高\s*([\d.]+)%$/, '$1% increased chance to Shock'],
+    [/^造成的晕眩累积提高\s*([\d.]+)%$/, 'Causes $1% increased Stun Buildup'],
+    [/^伤害穿透\s*([\d.]+)%\s*火焰抗性$/, 'Damage Penetrates $1% Fire Resistance'],
+    [/^攻击附加\s*([\d.]+)\s*至\s*([\d.]+)\s*(火焰|冰霜|闪电|物理|混沌)伤害$/, function (m, a, b, e) { return 'Adds ' + a + ' to ' + b + ' ' + enElem(e) + ' Damage to Attacks'; }],
+    [/^附加\s*([\d.]+)\s*至\s*([\d.]+)\s*(火焰|冰霜|闪电|物理|混沌)伤害$/, function (m, a, b, e) { return 'Adds ' + a + ' to ' + b + ' ' + enElem(e) + ' Damage'; }],
+    [/^荆棘反射\s*([\d.]+)\s*至\s*([\d.]+)\s*物理伤害$/, '$1 to $2 Physical Thorns damage'],
+    [/^护甲的\s*([\d.]+)%\s*也作用于元素伤害$/, '+$1% of Armour also applies to Elemental Damage'],
+    [/^物理法术击中造成流血$/, 'Physical Spell Hits inflict Bleeding'],
+    [/^你身上的冰缓持续时间缩短\s*([\d.]+)%$/, '$1% reduced Chill Duration on you'],
+    [/^诅咒激活速度加快\s*([\d.]+)%$/, '$1% faster Curse Activation'],
+    [/^能量护盾回复提前\s*([\d.]+)%\s*开始$/, '$1% faster start of Energy Shield Recharge'],
+    [/^护符充能消耗(提高|降低)\s*([\d.]+)%$/, function (m, v, n) { return n + '% ' + (v === '提高' ? 'increased' : 'reduced') + ' Charm Charges used'; }],
+    [/^属性需求(提高|降低)\s*([\d.]+)%$/, function (m, v, n) { return n + '% ' + (v === '提高' ? 'increased' : 'reduced') + ' Attribute Requirements'; }],
+    [/^召唤物伤害提高\s*([\d.]+)%$/, 'Minions deal $1% increased Damage'],
+    [/^召唤物的攻击和施法速度提高\s*([\d.]+)%$/, 'Minions have $1% increased Attack and Cast Speed'],
+    [/^召唤物的所有元素抗性\s*\+?\s*([\d.]+)%$/, 'Minions have +$1% to all Elemental Resistances'],
+    [/^奉献技能的最大生命提高\s*([\d.]+)%$/, 'Offerings have $1% increased Maximum Life'],
+    [/^伙伴的最大生命提高\s*([\d.]+)%$/, 'Companions have $1% increased maximum Life'],
+    [/^暗影的最大生命提高\s*([\d.]+)%$/, 'Shades have $1% increased maximum Life'],
+    [/^(战旗|先驱|碎片|印记)技能伤害提高\s*([\d.]+)%$/, function (m, k, n) { return EN_PHRASE[k] + ' Skills deal ' + n + '% increased Damage'; }],
+    [/^(战旗|先驱|碎片|印记)技能.*持续时间提高\s*([\d.]+)%$/, function (m, k, n) { return EN_PHRASE[k] + ' Skills have ' + n + '% increased Skill Effect Duration'; }],
+    [/^对稀有和传奇敌人的击中伤害提高\s*([\d.]+)%$/, '$1% increased Damage with Hits against Rare and Unique Enemies'],
+    [/^法术伤害总增\s*([\d.]+)%$/, '$1% more Spell Damage'],
+    [/^你造成的感电幅度提高\s*([\d.]+)%$/, '$1% increased Magnitude of Shock you inflict'],
+    [/^你造成的毒素幅度提高\s*([\d.]+)%$/, '$1% increased Magnitude of Poison you inflict'],
+    [/^曝露效果提高\s*([\d.]+)%$/, '$1% increased Exposure Effect'],
+    [/^物品稀有度提高\s*([\d.]+)%$/, '$1% increased Rarity of Items found'],
+    [/^物品数量提高\s*([\d.]+)%$/, '$1% increased Item Quantity'],
+    /* 技能等级 */
+    [/^所有(.+?)技能等级\s*([+-][\d.]+)$/, function (m, k, v) { return v + ' to Level of all ' + enResidual(k) + ' Skills'; }],
+    [/^所有技能等级\s*([+-][\d.]+)$/, '$1 to Level of all Skills'],
+    [/^([+-][\d.]+)%?\s*所有(.+?)技能等级$/, function (m, v, k) { return v + ' to Level of all ' + enResidual(k) + ' Skills'; }],
+    /* 所有元素抗性等加值（+N% 前缀） */
+    [/^([+-][\d.]+)%\s*(.+)$/, function (m, v, rest) { return v + '% to ' + (EN_PHRASE[rest] || enResidual(rest)); }],
+    [/^([+-][\d.]+)\s+(.+)$/, function (m, v, rest) { return v + ' to ' + (EN_PHRASE[rest] || enResidual(rest)); }],
+    /* 国服常见语序：属性名 + 数值 */
+    [/^(.+?)[\s:：]*([+-][\d.]+)%$/, function (m, k, v) { return v + '% to ' + (EN_PHRASE[k.trim()] || enResidual(k)); }],
+    [/^(.+?)[\s:：]*([+-][\d.]+)$/, function (m, k, v) { return v + ' to ' + (EN_PHRASE[k.trim()] || enResidual(k)); }],
+    /* 通用提高 / 降低 / 总增 / 增加 */
+    [/^(.+?)(提高|降低|总增|增加)\s*([\d.]+)%$/, function (m, subj, v, n) { return n + '% ' + enVerb(v) + ' ' + (EN_PHRASE[subj.trim()] || enResidual(subj)); }],
+    [/^([\d.]+)%\s*(提高|降低|总增|增加)\s*(.+)$/, function (m, n, v, subj) { return n + '% ' + enVerb(v) + ' ' + (EN_PHRASE[subj.trim()] || enResidual(subj)); }],
+    [/^(提高|降低|总增|增加)\s*([\d.]+)%\s*(.+)$/, function (m, v, n, subj) { return n + '% ' + enVerb(v) + ' ' + (EN_PHRASE[subj.trim()] || enResidual(subj)); }],
+    [/^([\d.]+)%\s*(?:的)?(.+?)(提高|降低|总增|增加)$/, function (m, n, subj, v) { return n + '% ' + enVerb(v) + ' ' + (EN_PHRASE[subj.trim()] || enResidual(subj)); }],
+    /* 几率 */
+    [/^有?\s*([\d.]+)%\s*几率(?:造成|施加|获得)?(.+)$/, function (m, n, rest) { return n + '% chance to ' + enResidual(rest).replace(/^to\s+/i, ''); }]
+  ];
+
+  function condEn(name) {
+    var k = String(name == null ? '' : name).trim();
+    return EN_COND[k] || EN_PHRASE[k] || enResidual(k);
+  }
+  var EN_COND_KEYS = Object.keys(EN_COND).sort(function (a, b) { return b.length - a.length; });
+
+  function modEn(raw) {
+    if (raw == null) return '';
+    var rawStr = String(raw);
+    var cleaned = zhCleanRanges(cleanMarkup(raw).replace(/\s+/g, ' ').trim());
+    if (!cleaned) return '';
+    if (!hasCJK(cleaned)) return cleaned;
+    var s = cleaned;
+    /* 修饰符头 { Desecrated Modifier — 亵渎 } / { 亵渎 } */
+    if (/^\{.*\}$/.test(s)) {
+      var inner = s.replace(/^\{\s*/, '').replace(/\s*\}$/, '').trim();
+      var hp = inner.split(/\s*[—–]\s*/);
+      var head = hp[0].trim();
+      if (!hasCJK(head) && /Modifier$/.test(head)) return '{ ' + head + ' }';
+      var zhName = hp[hp.length - 1].trim();
+      var enName = EN_PHRASE[zhName] || enResidual(zhName);
+      if (!/Modifier$/.test(enName)) enName += ' Modifier';
+      return '{ ' + enName + ' }';
+    }
+    var pre = '';
+    /* 条件前缀：优先识别原始文本的【…】/[...|…]（cleanMarkup 会去掉括号） */
+    var pm0 = /^\s*(?:【([^】]+)】|\[[^\]|]*\|([^\]]+)\])\s*[:：]?\s*/.exec(rawStr);
+    if (pm0) {
+      var ctext = (pm0[1] || pm0[2] || '').trim();
+      pre = ctext.split(/\s*·\s*/).map(condEn).join(' ') + ': ';
+      var left = rawStr.replace(/^\s*【[^】]+】\s*[:：]?\s*/, '').replace(/^\s*\[[^\]|]*\|[^\]]+\]\s*[:：]?\s*/, '');
+      s = zhCleanRanges(cleanMarkup(left).replace(/\s+/g, ' ').trim());
+      if (!s) return pre.replace(/:\s*$/, '').trim();
+    } else if (hasCJK(cleaned)) {
+      /* 已清洗掉括号的中文条件前缀（如 "羁绊+20 最大生命"）：只剥离明确的条件词 */
+      for (var ci = 0; ci < EN_COND_KEYS.length; ci++) {
+        var ck = EN_COND_KEYS[ci];
+        if (cleaned.indexOf(ck) !== 0 || cleaned.length <= ck.length) continue;
+        var rest = cleaned.slice(ck.length);
+        var strong = ck === '羁绊' || ck === '武艺武器' || ck === '全部装备' ||
+          /^\s*[:：·]/.test(rest) || /^\s*(?:[+\-\d]|所有|最大)/.test(rest);
+        if (!strong) continue;
+        pre = condEn(ck) + ': ';
+        s = rest.replace(/^\s*[:：·]?\s*/, '');
+        break;
+      }
+    }
+    if (!s) return pre.replace(/:\s*$/, '').trim();
+    for (var i = 0; i < EN_RULES.length; i++) {
+      var re = EN_RULES[i][0];
+      if (re.test(s)) {
+        var out = s.replace(re, EN_RULES[i][1]);
+        if (out !== s) return (pre + out).replace(/\s+/g, ' ').trim();
+      }
+    }
+    return (pre + enResidual(s)).replace(/\s+/g, ' ').trim();
+  }
+
+  if (typeof module !== 'undefined') module.exports = { modZh: modZh, modEn: modEn, cleanMarkup: cleanMarkup };
 
   function modZhDisplay(raw) { return modZh(raw); }
 
@@ -1603,6 +1827,7 @@
     parseItemText: parseItemText,
     cleanMarkup: cleanMarkup,
     modZh: modZh,
+    modEn: modEn,
     collectMods: collectMods,
     recordMods: recordMods,
     extractSocketed: extractSocketed,

@@ -1,5 +1,6 @@
 /* PoE2 / PoE1 售出账本 — 界面中英文切换（zh ⇄ en）
- * 中文为源语言；英文模式下只翻译界面文案与分类标签，物品名/词缀等数据保持原文。
+ * 中文为源语言；这里翻译界面文案与分类标签，装备词条 / 基础属性等数据由 dashboard.js 按当前语言渲染
+ * （中文用 modZh 译文、英文用英文原文或 modEn 还原）；物品名等专有名词保持原文。
  * 实现：对 DOM 文本节点与 title/placeholder 属性做词典 + 规则翻译，避免改动所有渲染代码。 */
 (function () {
   'use strict';
@@ -28,8 +29,8 @@
       'Opened the official History page; new sales are captured automatically and the ledger updates live…',
     '已打开腾讯国服 History 页面，登录状态下会自动抓取最新卖单…':
       'Opened the Tencent China History page; while logged in, new sales are captured automatically…',
-    '切换界面文案（中文 / English）；物品名、词缀等游戏数据保持原始抓取内容。':
-      'Switches interface text (中文 / English); item names, affixes and other game data keep their original captured language.',
+    '切换界面与装备词条的显示语言（中文 / English）；装备词缀、基础属性、需求与符文说明随语言切换，物品名等专有名词保持原始抓取内容。':
+      'Switches the display language for both the interface and item affixes (中文 / English); item affixes, base stats, requirements and rune descriptions follow the selected language, while proper names such as item names keep their original captured text.',
     '项目介绍 · 作者信息与 GitHub 地址': 'About · Author Info & GitHub Links',
     'GitHub 主页：': 'GitHub profile: ',
     '公开仓库 2 个 · 2015 年 3 月加入 GitHub': '2 public repositories · Joined GitHub in March 2015',

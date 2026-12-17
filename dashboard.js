@@ -44,6 +44,68 @@
 
   function hasCJK(s) { return /[\u3400-\u9fff]/.test(String(s == null ? '' : s)); }
 
+  /* ---------- 装备词条 / 物品数据的中英文显示 ---------- */
+  function isEnLang() { return !!(I18N && I18N.lang === 'en'); }
+
+  /* 词条文本：中文界面用 modZh 译文；英文界面用英文原文（中文原文尽量还原为英文） */
+  function modTextLocal(a) {
+    if (!a) return '';
+    if (!isEnLang()) return a.zh || a.text || '';
+    var t = String(a.text || '').trim();
+    if (hasCJK(t) && EX.modEn) t = EX.modEn(t);
+    return t || a.zh || '';
+  }
+  function modLineLocal(line) {
+    var t = String(line == null ? '' : line).trim();
+    if (!isEnLang()) return EX.modZh ? EX.modZh(t) : t;
+    return (hasCJK(t) && EX.modEn) ? EX.modEn(t) : t;
+  }
+  function modTitleLocal(a) {
+    var t = String(a && a.text != null ? a.text : '').trim();
+    if (!isEnLang()) return t;
+    return (hasCJK(t) && EX.modEn) ? EX.modEn(t) : t;
+  }
+  function allModsLocalText(s) {
+    if (isEnLang()) return allModsText(s).map(modLineLocal);
+    return allModsZhText(s);
+  }
+  function tagLocal(t) {
+    var s = String(t == null ? '' : t);
+    if (isEnLang()) return (hasCJK(s) && EX.modEn) ? EX.modEn(s) : s;
+    return EX.tagZh ? EX.tagZh(s) : s;
+  }
+
+  var EN_PROP_LABEL = {
+    '护甲': 'Armour', '闪避值': 'Evasion Rating', '闪避': 'Evasion', '能量护盾': 'Energy Shield',
+    '符文结界': 'Ward', '结界': 'Ward', '格挡率': 'Block chance', '格挡': 'Block chance',
+    '物理伤害': 'Physical Damage', '元素伤害': 'Elemental Damage', '火焰伤害': 'Fire Damage',
+    '冰霜伤害': 'Cold Damage', '闪电伤害': 'Lightning Damage', '混沌伤害': 'Chaos Damage',
+    '暴击率': 'Critical Hit Chance', '暴击几率': 'Critical Hit Chance', '命中值': 'Accuracy Rating',
+    '每秒攻击次数': 'Attacks per Second', '装填时间': 'Reload Time', '武器距离': 'Weapon Range',
+    '品质': 'Quality', '精魂': 'Spirit', '堆叠数量': 'Stack Size', '物品稀有度': 'Item Rarity',
+    '物品数量': 'Item Quantity', '区域等级': 'Area Level', '限用次数': 'Limited to',
+    '试炼次数': 'Number of Trials', '等级': 'Level', '需求等级': 'Requires Level',
+    '需求': 'Requires', '要求': 'Requires', '插槽': 'Sockets', '范围': 'Range',
+    '消耗': 'Cost', '施法时间': 'Cast Time', '冷却时间': 'Cooldown Time', '暴击': 'Critical'
+  };
+  function propLabelEn(label) {
+    var k = String(label == null ? '' : label).trim();
+    if (!hasCJK(k)) return k;
+    return EN_PROP_LABEL[k] || (EX.modEn ? EX.modEn(k) : k);
+  }
+  /* 基础属性行（"Key: Value"）：英文界面把中文属性名换成英文，数值原样保留 */
+  function propLineLocal(p) {
+    var s = String(p == null ? '' : p);
+    if (!isEnLang() || !hasCJK(s)) return s;
+    var i = s.indexOf(':');
+    if (i > 0) {
+      var k = s.slice(0, i).trim(), v = s.slice(i + 1).trim();
+      var v2 = (hasCJK(v) && EX.modEn) ? EX.modEn(v) : v;
+      return propLabelEn(k) + ': ' + v2;
+    }
+    return EX.modEn ? EX.modEn(s) : s;
+  }
+
   /* 当前交易站区服：'cn' 国服（腾讯 poe.game.qq.com）/ 'intl' 国际服 */
   function effServer() {
     if (state.settings.server === 'cn' || state.settings.server === 'intl') return state.settings.server;
@@ -894,7 +956,7 @@
       if (start && !(s.time >= start)) return false;
       if (filters.fmod && !affOf(s).counts[filters.fmod]) return false;
       if (q) {
-        var hay = [s.name, s.typeLine, s.baseType, s.buyer, s.note, s.rarity, effCat(s), s.season].concat(allModsText(s), allModsZhText(s)).join('\n').toLowerCase();
+        var hay = [s.name, s.typeLine, s.baseType, s.buyer, s.note, s.rarity, effCat(s), s.season].concat(allModsText(s), allModsZhText(s), isEnLang() ? allModsLocalText(s) : []).join('\n').toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
@@ -1313,7 +1375,7 @@
     var ac = firstCat ? firstCat.color : (POS_STYLE[cls] ? POS_STYLE[cls][1] : '#8b5cf6');
     var tierCls = a.tier != null ? (' t' + Math.min(4, Math.max(1, Math.round(a.tier)))) : '';
     var cats = (a.cats || []).map(function (k) { return mcatChip(k, 'sm'); }).join('');
-    var tags = (a.tags || []).map(function (t) { return '<span class="atag">' + esc(EX.tagZh(t)) + '</span>'; }).join('');
+    var tags = (a.tags || []).map(function (t) { return '<span class="atag">' + esc(tagLocal(t)) + '</span>'; }).join('');
     return '<div class="acard" style="--ac:' + ac + '">' +
       '<div class="acard-top">' +
         '<span class="pbadge ' + esc(cls) + '" title="' + esc(a.posLabel || '词缀') + '">' + esc(a.badge || '词') + '</span>' +
@@ -1321,7 +1383,7 @@
         (a.tier != null ? '<span class="atier' + tierCls + '" title="词缀等阶">T' + esc(a.tier) + '</span>' : '') +
         (a.name ? '<span class="aname">' + esc(a.name) + '</span>' : '') +
       '</div>' +
-      '<div class="atext" title="' + esc(a.text || '') + '">' + hlPills(a.zh || a.text) + '</div>' +
+      '<div class="atext" title="' + esc(modTitleLocal(a)) + '">' + hlPills(modTextLocal(a)) + '</div>' +
       ((cats || tags) ? '<div class="ameta">' + cats + tags + '</div>' : '') +
     '</div>';
   }
@@ -1411,7 +1473,7 @@
       return '<div class="mline">' +
         '<span class="pbadge ' + esc(a.cls || 'pos-unk') + '" title="' + esc(a.posLabel || '词缀') + '">' + esc(a.badge || '词') + '</span>' +
         (a.tier != null ? '<span class="atier" title="词缀等阶">T' + esc(a.tier) + '</span>' : '') +
-        '<span class="mtext" title="' + esc(a.text || '') + '">' + hlNums(a.zh || a.text) + '</span>' +
+        '<span class="mtext" title="' + esc(modTitleLocal(a)) + '">' + hlNums(modTextLocal(a)) + '</span>' +
       '</div>';
     }).join('') + (it.lines.length > 4 ? '<div class="mmore">另有 ' + (it.lines.length - 4) + ' 条同类词条，点开看全部</div>' : '');
     var sub = (s.name && s.typeLine && s.name !== s.typeLine) ? s.typeLine : (s.baseType || '');
@@ -1461,7 +1523,7 @@
     var mq = (filters.mq || '').trim().toLowerCase();
     var curSales = scoped.filter(function (s) {
       if (!mq) return true;
-      var hay = [s.name, s.typeLine, s.baseType, s.buyer, s.note].concat(allModsText(s)).join('\n').toLowerCase();
+      var hay = [s.name, s.typeLine, s.baseType, s.buyer, s.note].concat(allModsText(s), allModsZhText(s), isEnLang() ? allModsLocalText(s) : []).join('\n').toLowerCase();
       return hay.indexOf(mq) !== -1;
     });
     var curMap = mq ? buildModMap(curSales) : allMap;
@@ -1533,14 +1595,23 @@
   function socketsLabel(s) {
     var raw = s.sockets ? EX.cleanMarkup(String(s.sockets)).trim() : '';
     if (!raw) return '';
-    var map = { rune: '符文孔', gem: '宝石孔', soulcore: '灵魂核心孔', soul: '灵魂核心孔' };
-    if (/^[a-z]+(?:[\s,，、]+[a-z]+)*$/i.test(raw)) {
-      var cnt = {};
-      raw.split(/[\s,，、]+/).forEach(function (t) { if (t) cnt[t.toLowerCase()] = (cnt[t.toLowerCase()] || 0) + 1; });
-      var parts = Object.keys(cnt).map(function (t) { return (map[t] || t) + ' ×' + cnt[t]; });
-      if (parts.length) return parts.join('、');
+    var en = isEnLang();
+    var map = en
+      ? { rune: 'Rune Socket', gem: 'Gem Socket', soulcore: 'Soul Core Socket', soul: 'Soul Core Socket', abyss: 'Abyssal Socket' }
+      : { rune: '符文孔', gem: '宝石孔', soulcore: '灵魂核心孔', soul: '灵魂核心孔', abyss: '深渊孔' };
+    var norm = raw
+      .replace(/灵魂核心孔/g, 'soulcore').replace(/符文孔/g, 'rune')
+      .replace(/宝石孔/g, 'gem').replace(/深渊孔/g, 'abyss');
+    if (/^[a-z0-9]+(?:\s*[×x*]?\s*\d+)?(?:[\s,，、]+[a-z0-9]+(?:\s*[×x*]?\s*\d+)?)*$/i.test(norm)) {
+      var cnt = {}, re = /([a-z]+)(?:\s*[×x*]\s*(\d+))?/gi, m;
+      while ((m = re.exec(norm))) {
+        var k = m[1].toLowerCase();
+        cnt[k] = (cnt[k] || 0) + (m[2] ? parseInt(m[2], 10) : 1);
+      }
+      var keys = Object.keys(cnt);
+      if (keys.length) return keys.map(function (t) { return (map[t] || t) + ' ×' + cnt[t]; }).join(en ? ', ' : '、');
     }
-    return raw;
+    return (en && hasCJK(raw) && EX.modEn) ? EX.modEn(raw) : raw;
   }
 
   /* 国服物品属性本来就是中文，只需补上配色 */
@@ -1634,19 +1705,19 @@
     var details = arr.map(function (it) {
       var body = '';
       if (it.props && it.props.length) {
-        body += '<div class="props-list">' + it.props.map(function (p) { return '<span class="prop">' + esc(p) + '</span>'; }).join('') + '</div>';
+        body += '<div class="props-list">' + it.props.map(function (p) { return '<span class="prop">' + esc(propLineLocal(p)) + '</span>'; }).join('') + '</div>';
       }
       if (it.lines && it.lines.length) {
         body += '<div class="affix-list">' + it.lines.map(function (l) {
           return '<div class="arow">' +
             '<span class="pbadge ' + (it.kind === 'gem' ? 'pos-spell' : 'pos-rune') + '">' + (it.kind === 'gem' ? '技' : '符') + '</span>' +
-            '<div class="abody"><div class="atext" title="' + esc(l) + '">' + hlNums(modLineZh(l)) + '</div></div>' +
+            '<div class="abody"><div class="atext" title="' + esc(modLineLocal(l)) + '">' + hlNums(modLineLocal(l)) + '</div></div>' +
           '</div>';
         }).join('') + '</div>';
       }
       if (it.stats && it.stats.length) {
         body += '<div class="sock-stats">' + it.stats.map(function (st) {
-          return '<div class="sock-stat" title="' + esc(st) + '">' + hlNums(modLineZh(st)) + '</div>';
+          return '<div class="sock-stat" title="' + esc(modLineLocal(st)) + '">' + hlNums(modLineLocal(st)) + '</div>';
         }).join('') + '</div>';
       }
       if (it.descr) body += '<div class="small sock-descr">' + esc(it.descr) + '</div>';
@@ -1686,6 +1757,7 @@
   }
 
   function tipPropsHtml(cleanProps, sockTxt) {
+    var en = isEnLang();
     var rows = [];
     (cleanProps || []).forEach(function (p) {
       p = String(p || '').trim();
@@ -1696,11 +1768,11 @@
       var value = p.slice(i + 1).trim();
       if (!label || !value) return;
       var info = STAT_INFO[label];
-      var cn = info ? info[0] : label;
+      var cn = en ? propLabelEn(label) : (info ? info[0] : label);
       var color = info ? info[1] : (STAT_INFO_CN[label] || '#ece6fb');
       rows.push('<div class="tp-row" style="--c:' + color + '"><span class="tp-k" title="' + esc(label) + '">' + esc(cn) + '</span><span class="tp-v">' + esc(value) + '</span></div>');
     });
-    if (sockTxt) rows.push('<div class="tp-row tp-sock" style="--c:#a99cc9"><span class="tp-k">插槽</span><span class="tp-v">' + esc(sockTxt) + '</span></div>');
+    if (sockTxt) rows.push('<div class="tp-row tp-sock" style="--c:#a99cc9"><span class="tp-k">' + (en ? 'Socket' : '插槽') + '</span><span class="tp-v">' + esc(sockTxt) + '</span></div>');
     if (!rows.length) return '';
     return '<div class="tip-props">' + rows.join('') + '</div>';
   }
@@ -1729,14 +1801,55 @@
         var meta = TIP_POS[a.cls] || ['', ''];
         var tagTxt = meta[1] || '';
         if (a.tier != null) tagTxt = (tagTxt ? tagTxt + ' ' : '') + 'T' + a.tier;
-        var title = [a.posLabel || '', a.name || '', a.tier != null ? 'T' + a.tier : '', (a.tags || []).map(EX.tagZh).join(' / '), (a.cats || []).map(function (c) { return EX.modCat(c).label; }).join(' / ')].filter(Boolean).join(' · ');
+        var title = [a.posLabel || '', a.name || '', a.tier != null ? 'T' + a.tier : '', (a.tags || []).map(tagLocal).join(' / '), (a.cats || []).map(function (c) { return EX.modCat(c).label; }).join(' / ')].filter(Boolean).join(' · ');
         return '<div class="tmod ' + meta[0] + '" title="' + esc(title) + '">' +
-          '<span class="tmod-text" title="' + esc(a.text || '') + '">' + tipValueHtml(a.zh || a.text) + '</span>' +
+          '<span class="tmod-text" title="' + esc(modTitleLocal(a)) + '">' + tipValueHtml(modTextLocal(a)) + '</span>' +
           (tagTxt ? '<span class="tmod-meta">' + esc(tagTxt) + '</span>' : '') +
         '</div>';
       }).join('');
       return '<div class="tip-mods-group' + (gi ? ' sep-before' : '') + '">' + lines + '</div>';
     }).join('');
+  }
+
+  function reqsLocal(s) {
+    var raw = s.rawItem || {};
+    if (isEnLang()) {
+      /* 英文界面优先用接口原始英文需求（Level / Strength / Dexterity / Intelligence） */
+      if (Array.isArray(raw.requirements) && raw.requirements.length) {
+        var out = [];
+        raw.requirements.forEach(function (r) {
+          if (!r || typeof r !== 'object') return;
+          var nm = EX.cleanMarkup(String(r.name || '')).replace(/[:：]\s*$/, '').trim();
+          var vals = Array.isArray(r.values) ? r.values.map(function (v) {
+            return EX.cleanMarkup(Array.isArray(v) ? v[0] : v);
+          }).filter(Boolean).join(' / ') : '';
+          if (nm || vals) out.push((nm ? propLabelEn(nm) + ' ' : '') + vals);
+        });
+        if (out.length) return out;
+      }
+      var arr = Array.isArray(s.reqs) && s.reqs.length ? s.reqs : (EX.extractRequirements ? EX.extractRequirements(s.rawItem) : []);
+      return arr.map(function (x) {
+        var t = String(x == null ? '' : x);
+        if (!hasCJK(t)) return t;
+        var m = /^(等级|力量|敏捷|智力|精魂)\s*(.*)$/.exec(t.trim());
+        if (m) return propLabelEn(m[1]) + (m[2] ? ' ' + m[2] : '');
+        return EX.modEn ? EX.modEn(t) : t;
+      });
+    }
+    return Array.isArray(s.reqs) && s.reqs.length ? s.reqs : (EX.extractRequirements ? EX.extractRequirements(raw) : []);
+  }
+
+  function grantedLocal(s) {
+    var raw = s.rawItem || {};
+    var arr = Array.isArray(s.granted) && s.granted.length ? s.granted : (EX.extractGrantedSkills ? EX.extractGrantedSkills(raw) : []);
+    if (!isEnLang()) return arr;
+    return arr.map(function (x) {
+      var t = String(x == null ? '' : x);
+      if (!hasCJK(t)) return t;
+      return t.replace(/^(?:赋予技能|获得技能)\s*[:：]\s*/, 'Grants Skill: ')
+        .replace(/等级\s*/g, 'Level ')
+        .replace(/\s+/g, ' ').trim();
+    });
   }
 
   function openDetail(id) {
@@ -1768,8 +1881,8 @@
 
     var raw = s.rawItem || {};
     var socketedHtml = detailSocketedHtml(s);
-    var reqArr = Array.isArray(s.reqs) && s.reqs.length ? s.reqs : (EX.extractRequirements ? EX.extractRequirements(raw) : []);
-    var grantedArr = Array.isArray(s.granted) && s.granted.length ? s.granted : (EX.extractGrantedSkills ? EX.extractGrantedSkills(raw) : []);
+    var reqArr = reqsLocal(s);
+    var grantedArr = grantedLocal(s);
     var descrTxt = s.descr || (EX.cleanMarkup ? EX.cleanMarkup(raw.descrText || raw.secDescrText || '') : '');
     var flavourTxt = s.flavour || (EX.flavourText ? EX.flavourText(raw) : '');
     var noModHtml = s.identified === false
@@ -1783,7 +1896,7 @@
     if (tipProps) tipParts.push(tipProps);
     if (reqArr && reqArr.length) {
       tipParts.push((tipParts.length ? '<div class="tip-sep soft"></div>' : '') +
-        '<div class="tip-req">需求：' + reqArr.map(function (x) { return esc(x); }).join(' · ') + '</div>');
+        '<div class="tip-req">' + (isEnLang() ? 'Requires: ' : '需求：') + reqArr.map(function (x) { return esc(x); }).join(' · ') + '</div>');
     }
     var tipMods = tipModsHtml(s);
     if (tipMods) {
@@ -1792,8 +1905,13 @@
       tipParts.push((tipParts.length ? '<div class="tip-sep"></div>' : '') + '<div class="tip-nomods">' + esc(noModHtml) + '</div>');
     }
     if (grantedArr && grantedArr.length) {
-      tipParts.push('<div class="tip-sep"></div><div class="tip-grant"><span class="tp-k">赋予技能</span> ' +
-        grantedArr.map(function (x) { return esc(x); }).join(' · ') + '</div>');
+      var grantedShow = grantedArr.map(function (x) {
+        return String(x == null ? '' : x).replace(/^(?:Grants Skill|赋予技能|获得技能)\s*[:：]\s*/i, '').trim();
+      }).filter(Boolean);
+      if (grantedShow.length) {
+        tipParts.push('<div class="tip-sep"></div><div class="tip-grant"><span class="tp-k">' + (isEnLang() ? 'Grants Skill' : '赋予技能') + '</span> ' +
+          grantedShow.map(function (x) { return esc(x); }).join(' · ') + '</div>');
+      }
     }
     if (descrTxt || flavourTxt) {
       tipParts.push('<div class="tip-sep"></div>' +
@@ -2016,12 +2134,14 @@
     var lines = [headers.map(csvCell).join(',')];
     list.forEach(function (s) {
       var ex = exOf(s);
-      var affText = affOf(s).cats.map(function (c) { return c.label + '×' + c.count; }).join(' ');
+      var affText = affOf(s).cats.map(function (c) {
+        return (I18N ? I18N.text(c.label) : c.label) + '×' + c.count;
+      }).join(' ');
       lines.push([
         s.time ? fmtTime(s.time) : '',
         seasonOf(s),
-        effCat(s),
-        s.rarity || '',
+        I18N ? I18N.text(effCat(s)) : effCat(s),
+        I18N ? I18N.text(s.rarity || '') : (s.rarity || ''),
         s.name || '',
         s.baseType || '',
         s.ilvl != null ? s.ilvl : '',
@@ -2034,7 +2154,7 @@
         s.buyer || '',
         s.note || '',
         affText,
-        allModsZhText(s).join(' | ')
+        allModsLocalText(s).join(' | ')
       ].map(csvCell).join(','));
     });
     download('poe2-sales-' + stamp() + '.csv', '\ufeff' + lines.join('\r\n'), 'text/csv;charset=utf-8');
