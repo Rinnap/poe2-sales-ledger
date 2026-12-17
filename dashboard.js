@@ -3,11 +3,20 @@
   'use strict';
 
   var EX = globalThis.LedgerExtract;
+  var I18N = globalThis.LedgerI18n;
   var store = chrome.storage.local;
+
+  /* 让弹窗（alert / confirm / prompt）也跟随中英文界面 */
+  if (I18N) {
+    var _alert = window.alert, _confirm = window.confirm, _prompt = window.prompt;
+    window.alert = function (m) { return _alert.call(window, I18N.text(String(m == null ? '' : m))); };
+    window.confirm = function (m) { return _confirm.call(window, I18N.text(String(m == null ? '' : m))); };
+    window.prompt = function (m, d) { return _prompt.call(window, I18N.text(String(m == null ? '' : m)), d); };
+  }
 
   var state = {
     sales: [],
-    settings: { rates: { divine: 170, chaos: 8, exalted: 1 }, ratesByGame: {}, ratesGame: 'poe2', autoRate: true, rateMeta: null, server: 'auto', game: 'auto', currentSeason: '1.0' },
+    settings: { rates: { divine: 170, chaos: 8, exalted: 1 }, ratesByGame: {}, ratesGame: 'poe2', autoRate: true, rateMeta: null, server: 'auto', game: 'auto', currentSeason: '1.0', lang: 'zh' },
     diag: []
   };
   var filters = { q: '', cat: '', cur: '', range: 'all', sort: 'time_desc', fmod: '', view: 'list', modCat: '', mq: '', season: '' };
@@ -97,8 +106,72 @@
         : (g === 'poe1' ? 'Item Class: Staves\nRarity: Rare\nItem Level: 86\n...' : 'Item Class: Rings\nRarity: Rare\n...');
     }
     var h1 = document.querySelector('.brand h1');
-    if (h1) h1.textContent = g === 'poe1' ? 'PoE1 售出账本' : 'PoE2 售出账本';
-    document.title = g === 'poe1' ? 'PoE1 售出账本' : 'PoE2 售出账本';
+    var titleTxt = I18N ? I18N.text(g === 'poe1' ? 'PoE1 售出账本' : 'PoE2 售出账本') : (g === 'poe1' ? 'PoE1 售出账本' : 'PoE2 售出账本');
+    if (h1) h1.textContent = titleTxt;
+    document.title = titleTxt;
+  }
+
+  function updateLangUI() {
+    var lang = state.settings && state.settings.lang === 'en' ? 'en' : 'zh';
+    var btn = $('btnLang');
+    if (btn) {
+      btn.textContent = lang === 'en' ? '中文' : 'English';
+      btn.setAttribute('data-no-i18n', '1');
+    }
+    var sel = $('langSel');
+    if (sel) sel.value = lang;
+    var ver = $('aboutVer');
+    if (ver && chrome.runtime && chrome.runtime.getManifest) {
+      try { ver.textContent = 'v' + chrome.runtime.getManifest().version; } catch (e) { /* ignore */ }
+    }
+  }
+
+  async function changeLang(next, persist) {
+    next = next === 'en' ? 'en' : 'zh';
+    state.settings.lang = next;
+    if (I18N) I18N.setLang(next);
+    updateLangUI();
+    if (persist) await saveSettings();
+    renderAll();
+  }
+
+  var toastTimer = null;
+  function showToast(msg) {
+    var el = $('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    if (I18N && I18N.lang === 'en') { setTimeout(function () { I18N.apply(); }, 0); }
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.add('hidden'); }, 4200);
+  }
+
+  /* 一键更新数据：重新载入本地账本 + 刷新汇率（国际服）+ 打开官方 History 页面触发抓取 */
+  async function updateDataNow() {
+    var btn = $('btnUpdate');
+    if (btn) btn.disabled = true;
+    try {
+      await load();
+      if (effServer() !== 'cn' && state.settings.autoRate) {
+        try { await refreshRates(true); } catch (e1) { /* ignore rate failure */ }
+      }
+      var url = historyUrl();
+      var opened = false;
+      try {
+        if (chrome.tabs && chrome.tabs.create) {
+          chrome.tabs.create({ url: url, active: true }, function () { void chrome.runtime.lastError; });
+          opened = true;
+        }
+      } catch (e2) { opened = false; }
+      if (!opened) window.open(url, '_blank', 'noopener');
+      var msg = effServer() === 'cn'
+        ? '已打开腾讯国服 History 页面，登录状态下会自动抓取最新卖单…'
+        : '已打开官方 History 页面，扩展会自动抓取最新卖单并更新账本…';
+      if (I18N) msg = I18N.text(msg);
+      showToast(msg);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function esc(s) {
@@ -345,8 +418,13 @@
       rateMeta: st.rateMeta || null,
       server: (st.server === 'intl' || st.server === 'cn') ? st.server : 'auto',
       game: gameSetting,
-      currentSeason: curSeason
+      currentSeason: curSeason,
+      lang: st.lang === 'en' ? 'en' : 'zh'
     };
+    if (I18N) {
+      I18N.setLang(state.settings.lang);
+    }
+    if (typeof updateLangUI === 'function') updateLangUI();
     /* 旧版本记录没有赛季字段：统一归入当前赛季，并只回写一次 */
     var seasonBackfill = false;
     state.sales.forEach(function (s) {
@@ -385,6 +463,7 @@
       el.textContent = text;
       el.className = 'rate-status' + (kind ? ' ' + kind : '');
     }
+    if (I18N) I18N.apply();
   }
 
   function fetchJsonWithTimeout(url, ms) {
@@ -483,6 +562,7 @@
     renderTable();
     renderModsView();
     setView(filters.view, true);
+    if (I18N) I18N.apply();
   }
 
   function refreshSeasonList(seasons) {
@@ -1731,6 +1811,7 @@
 
     $('detailBody').innerHTML = html;
     $('detailOverlay').classList.remove('hidden');
+    if (I18N) I18N.apply();
     $('edSave').addEventListener('click', saveDetail);
     $('edDelete').addEventListener('click', deleteDetail);
     $('edCopy').addEventListener('click', function () {
@@ -1815,6 +1896,7 @@
     if ($('addSeason')) $('addSeason').value = state.settings.currentSeason || DEFAULT_SEASON;
     fillCatSelect($('addCat'));
     $('addOverlay').classList.remove('hidden');
+    if (I18N) I18N.apply();
     setTimeout(function () { $('addText').focus(); }, 50);
   }
 
@@ -1880,6 +1962,7 @@
     if (!state.sales.length) { alert('还没有记录可以导出。'); return; }
     var list = state.sales.slice().sort(function (a, b) { return (b.time || 0) - (a.time || 0); });
     var headers = ['成交时间', '赛季', '分类', '稀有度', '名称', '基底', '物品等级', '品质', '成交价', '通货', '折合' + baseLabel(), '折合神圣石', '来源', '买家', '备注', '词条分类', '词缀'];
+    if (I18N) headers = headers.map(function (h) { return I18N.text(h); });
     var lines = [headers.map(csvCell).join(',')];
     list.forEach(function (s) {
       var ex = exOf(s);
@@ -1897,7 +1980,7 @@
         s.price ? s.price.currency : '',
         ex != null ? Math.round(ex * 100) / 100 : '',
         ex != null ? Math.round(ex / divRate() * 10000) / 10000 : '',
-        s.source === 'manual' ? '手动' : '自动',
+        s.source === 'manual' ? (I18N ? I18N.text('手动') : '手动') : (I18N ? I18N.text('自动') : '自动'),
         s.buyer || '',
         s.note || '',
         affText,
@@ -1971,6 +2054,7 @@
   }
 
   function openSettings() {
+    if ($('langSel')) $('langSel').value = state.settings.lang === 'en' ? 'en' : 'zh';
     if ($('serverSel')) $('serverSel').value = state.settings.server || 'auto';
     if ($('seasonCurrent')) $('seasonCurrent').value = state.settings.currentSeason || DEFAULT_SEASON;
     $('rateDivine').value = state.settings.rates.divine != null ? state.settings.rates.divine : 170;
@@ -1986,6 +2070,7 @@
     $('rateStatus').className = 'rate-status';
     $('diagInfo').textContent = '已缓存的诊断样本：' + state.diag.length + ' 条';
     $('settingsOverlay').classList.remove('hidden');
+    if (I18N) I18N.apply();
   }
 
   async function saveSettingsClick() {
@@ -2003,6 +2088,8 @@
     state.settings.ratesGame = g;
     state.settings.autoRate = !!$('autoRate').checked;
     if ($('serverSel')) state.settings.server = $('serverSel').value || 'auto';
+    var prevLang = state.settings.lang === 'en' ? 'en' : 'zh';
+    if ($('langSel')) state.settings.lang = $('langSel').value === 'en' ? 'en' : 'zh';
     var prevSeason = state.settings.currentSeason || DEFAULT_SEASON;
     if ($('seasonCurrent')) {
       var sc = $('seasonCurrent').value.trim();
@@ -2013,6 +2100,10 @@
     }
     await saveSettings();
     $('settingsOverlay').classList.add('hidden');
+    if (state.settings.lang !== prevLang) {
+      if (I18N) I18N.setLang(state.settings.lang);
+      updateLangUI();
+    }
     renderAll();
   }
 
@@ -2030,6 +2121,10 @@
 
   function bindEvents() {
     $('btnAdd').addEventListener('click', openAdd);
+    if ($('btnUpdate')) $('btnUpdate').addEventListener('click', updateDataNow);
+    if ($('btnLang')) $('btnLang').addEventListener('click', function () {
+      changeLang(state.settings.lang === 'en' ? 'zh' : 'en', true);
+    });
     $('addSave').addEventListener('click', saveAdd);
     $('btnExportCsv').addEventListener('click', exportCsv);
     $('btnExportJson').addEventListener('click', exportJson);

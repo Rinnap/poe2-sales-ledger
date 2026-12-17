@@ -18,9 +18,11 @@
   <div class="top-actions">
     <a class="btn ghost" id="openHistory" href="https://www.pathofexile.com/trade2/history" target="_blank" rel="noopener" title="在交易站打开 History 页面并登录，扩展会自动抓取卖单；若站点已迁到 pathofexile2.com，请手动打开 pathofexile2.com/trade/history">打开官方 History ↗</a>
     <button class="btn primary" id="btnAdd">＋ 手动补录</button>
+    <button class="btn ghost" id="btnUpdate" title="打开官方 History 页面并同步最新卖单，同时重新载入本地账本">↻ 更新数据</button>
     <button class="btn ghost" id="btnExportCsv">导出 CSV</button>
     <button class="btn ghost" id="btnExportJson">导出 JSON</button>
     <button class="btn ghost" id="btnImport">导入备份</button>
+    <button class="btn ghost" id="btnLang" title="切换界面语言 / Switch language">English</button>
     <button class="btn ghost" id="btnSettings">设置</button>
   </div>
 </header>
@@ -172,6 +174,16 @@
       <button class="icon-btn" data-close="settingsOverlay">✕</button>
     </div>
     <div class="modal-body">
+      <h4>界面语言 / Language</h4>
+      <label class="field">
+        <span>界面显示语言</span>
+        <select id="langSel">
+          <option value="zh">简体中文</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+      <p class="small">切换界面文案（中文 / English）；物品名、词缀等游戏数据保持原始抓取内容。</p>
+
       <h4>赛季</h4>
       <label class="field">
         <span>当前赛季（新抓取 / 新补录的记录会自动归入当前赛季）</span>
@@ -215,6 +227,27 @@
       </div>
       <p class="small" id="diagInfo"></p>
 
+      <h4>项目介绍 / About</h4>
+      <details class="about-box" id="aboutBox">
+        <summary>项目介绍 · 作者信息与 GitHub 地址</summary>
+        <div class="about-body">
+          <div class="about-author">
+            <img class="about-avatar" src="https://avatars.githubusercontent.com/u/11424625?v=4&s=160" alt="Rinnap avatar" loading="lazy">
+            <div class="about-meta">
+              <div class="about-name">星骸 <span class="about-handle">@Rinnap</span></div>
+              <div class="about-line">GitHub 主页：<a href="https://github.com/Rinnap" target="_blank" rel="noopener">github.com/Rinnap</a></div>
+              <div class="about-line">公开仓库 2 个 · 2015 年 3 月加入 GitHub</div>
+            </div>
+          </div>
+          <div class="about-project">
+            <div class="about-line"><b>PoE2 售出账本（Sales Ledger）</b> <span class="about-ver" id="aboutVer">v1.10.0</span></div>
+            <div class="about-line">项目地址：<a href="https://github.com/Rinnap/poe2-sales-ledger" target="_blank" rel="noopener">github.com/Rinnap/poe2-sales-ledger</a></div>
+            <div class="about-line">版本发布：<a href="https://github.com/Rinnap/poe2-sales-ledger/releases" target="_blank" rel="noopener">github.com/Rinnap/poe2-sales-ledger/releases</a></div>
+            <div class="about-desc">自动抓取 PoE2 官方交易 History（国际服 &amp; 腾讯国服）的售出记录，按赛季与类型分类整理成本地账本；支持筛选统计、手动补录、词条视图、完整词缀 / 符文 / 技能详情、中英文界面与神圣石汇率换算。数据只保存在本机浏览器。</div>
+          </div>
+        </div>
+      </details>
+
       <div class="modal-actions">
         <button class="btn ghost" data-close="settingsOverlay">取消</button>
         <button class="btn primary" id="settingsSave">保存设置</button>
@@ -239,7 +272,9 @@
 </datalist>
 
 <input type="file" id="fileImport" accept=".json,application/json" hidden>
+<div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
+<script src="i18n.js"></script>
 <script src="extractor.js"></script>
 <script src="dashboard.js"></script>
 </body>
