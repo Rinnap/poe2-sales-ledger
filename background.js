@@ -19,45 +19,72 @@ chrome.action.onClicked.addListener(function () {
   try { chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') }); } catch (e) { /* ignore */ }
 });
 
+/* 自动入库统一归入「当前赛季」；旧版本曾把 API 的 league 名误写成赛季，这里一并迁回当前赛季 */
+function fixAutoSeason(s, curSeason) {
+  if (!s) return false;
+  var old = typeof s.season === 'string' ? s.season.trim() : '';
+  var league = s.rawItem && typeof s.rawItem.league === 'string' ? s.rawItem.league.trim() : '';
+  if (!old) { s.season = curSeason; return true; }
+  if (old !== s.season) { s.season = old; return true; }
+  if (old !== curSeason && s.source !== 'manual' && !/^\d/.test(old) && league && old === league) {
+    s.season = curSeason;
+    return true;
+  }
+  return false;
+}
+
+/* 串行处理 ingest：避免多个响应并发 read-modify-write 互相覆盖丢记录 */
+var ingestChain = Promise.resolve();
+
+async function doIngest(msg) {
+  var data = await chrome.storage.local.get([KEY_SALES, KEY_UNSEEN, KEY_SETTINGS]);
+  var existing = Array.isArray(data[KEY_SALES]) ? data[KEY_SALES] : [];
+  var st = data[KEY_SETTINGS] && typeof data[KEY_SETTINGS] === 'object' ? data[KEY_SETTINGS] : {};
+  var curSeason = (typeof st.currentSeason === 'string' && st.currentSeason.trim()) ? st.currentSeason.trim() : '1.0';
+  var map = new Map();
+  var migrated = 0;
+  for (var i = 0; i < existing.length; i++) {
+    var rec = existing[i];
+    if (rec && rec.id) {
+      if (fixAutoSeason(rec, curSeason)) migrated++;
+      map.set(rec.id, rec);
+    }
+  }
+  var added = 0;
+  var sales = Array.isArray(msg.sales) ? msg.sales : [];
+  for (var j = 0; j < sales.length; j++) {
+    var s = sales[j];
+    if (s && s.id && !map.has(s.id)) {
+      s.season = curSeason;
+      map.set(s.id, s);
+      added++;
+    }
+  }
+  if (added > 0 || migrated > 0) {
+    var merged = Array.from(map.values()).sort(function (a, b) { return (b.time || 0) - (a.time || 0); });
+    var unseen = (Number(data[KEY_UNSEEN]) || 0) + added;
+    var patch = {};
+    patch[KEY_SALES] = merged;
+    if (added > 0) {
+      patch[KEY_UNSEEN] = unseen;
+    }
+    await chrome.storage.local.set(patch);
+    if (added > 0) setBadge(unseen);
+  }
+  return { ok: true, added: added, migrated: migrated, total: map.size };
+}
+
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   if (!msg || typeof msg !== 'object') return;
 
   if (msg.type === 'ingest') {
-    (async function () {
-      try {
-        var data = await chrome.storage.local.get([KEY_SALES, KEY_UNSEEN, KEY_SETTINGS]);
-        var existing = Array.isArray(data[KEY_SALES]) ? data[KEY_SALES] : [];
-        var st = data[KEY_SETTINGS] && typeof data[KEY_SETTINGS] === 'object' ? data[KEY_SETTINGS] : {};
-        var curSeason = (typeof st.currentSeason === 'string' && st.currentSeason.trim()) ? st.currentSeason.trim() : '1.0';
-        var map = new Map();
-        for (var i = 0; i < existing.length; i++) {
-          if (existing[i] && existing[i].id) map.set(existing[i].id, existing[i]);
-        }
-        var added = 0;
-        var sales = Array.isArray(msg.sales) ? msg.sales : [];
-        for (var j = 0; j < sales.length; j++) {
-          var s = sales[j];
-          if (s && s.id && !map.has(s.id)) {
-            if (typeof s.season !== 'string' || !s.season.trim()) s.season = curSeason;
-            else s.season = s.season.trim();
-            map.set(s.id, s);
-            added++;
-          }
-        }
-        if (added > 0) {
-          var merged = Array.from(map.values()).sort(function (a, b) { return (b.time || 0) - (a.time || 0); });
-          var unseen = (Number(data[KEY_UNSEEN]) || 0) + added;
-          var patch = {};
-          patch[KEY_SALES] = merged;
-          patch[KEY_UNSEEN] = unseen;
-          await chrome.storage.local.set(patch);
-          setBadge(unseen);
-        }
-        sendResponse({ ok: true, added: added, total: map.size });
-      } catch (e) {
-        sendResponse({ ok: false, error: String(e && e.message || e) });
-      }
-    })();
+    ingestChain = ingestChain.then(function () {
+      return doIngest(msg);
+    }).then(function (resp) {
+      sendResponse(resp);
+    }, function (e) {
+      sendResponse({ ok: false, error: String(e && e.message || e) });
+    });
     return true;
   }
 

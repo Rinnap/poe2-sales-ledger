@@ -1262,7 +1262,8 @@
     if (!name) name = typeLine;
 
     var mods = collectMods(item);
-    var seasonRaw = opts.season || (input && (input.league || input.season)) || item.league || '';
+    /* 赛季由用户设置控制（settings.currentSeason，由后台入库时写入），不取 API 的 league 名 */
+    var seasonRaw = opts.season || (input && input.season) || '';
     if (typeof seasonRaw !== 'string') seasonRaw = '';
     seasonRaw = seasonRaw.trim();
     var rec = {
@@ -1322,7 +1323,7 @@
       } else if (looksLikeItemObj(node) && ('price' in node || 'priceInfo' in node || 'soldPrice' in node || 'salePrice' in node)) {
         var flatPrice = readPrice(node);
         if (flatPrice) {
-          var rec2 = normalizeRecord({ item: node, price: flatPrice, time: node.time || node.soldAt || node.timestamp, buyer: node.buyer || node.account, source: 'auto', season: node.league || node.season || '' }, { source: 'auto' });
+          var rec2 = normalizeRecord({ item: node, price: flatPrice, time: node.time || node.soldAt || node.timestamp, buyer: node.buyer || node.account, source: 'auto', season: node.season || '' }, { source: 'auto' });
           if (rec2 && !seen[rec2.id]) { seen[rec2.id] = 1; out.push(rec2); }
         }
       }

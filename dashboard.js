@@ -22,6 +22,23 @@
   var filters = { q: '', cat: '', cur: '', range: 'all', sort: 'time_desc', fmod: '', view: 'list', modCat: '', mq: '', season: '' };
   var currentDetailId = null;
   var seasonTagVisible = false;
+  var filtersInitialized = false;
+  var deletedIds = {};
+
+  /* 赛季修正：补齐空赛季；把旧版误用 API league 名当赛季的记录（如 Conquerors of Wraeclast / Early Access）迁回当前赛季 */
+  function fixSeasonRecord(s, curSeason) {
+    if (!s) return false;
+    var changed = false;
+    var old = typeof s.season === 'string' ? s.season.trim() : '';
+    var league = s.rawItem && typeof s.rawItem.league === 'string' ? s.rawItem.league.trim() : '';
+    if (!old) { s.season = curSeason; changed = true; }
+    else if (old !== s.season) { s.season = old; changed = true; }
+    if (s.season !== curSeason && s.source !== 'manual' && !/^\d/.test(s.season) && league && s.season === league) {
+      s.season = curSeason;
+      changed = true;
+    }
+    return changed;
+  }
 
   function $(id) { return document.getElementById(id); }
 
@@ -425,26 +442,58 @@
       I18N.setLang(state.settings.lang);
     }
     if (typeof updateLangUI === 'function') updateLangUI();
-    /* 旧版本记录没有赛季字段：统一归入当前赛季，并只回写一次 */
+    /* 旧记录缺赛季 / 旧版误用 league 名作赛季：统一修正并回写（先取最新存储，避免覆盖并发抓取的新记录） */
     var seasonBackfill = false;
     state.sales.forEach(function (s) {
-      if (!s) return;
-      var old = typeof s.season === 'string' ? s.season.trim() : '';
-      if (!old) { s.season = curSeason; seasonBackfill = true; }
-      else if (old !== s.season) { s.season = old; seasonBackfill = true; }
+      if (fixSeasonRecord(s, curSeason)) seasonBackfill = true;
     });
-    if (seasonBackfill) await store.set({ sales: state.sales });
+    if (seasonBackfill) {
+      try {
+        var fresh = await store.get('sales');
+        if (Array.isArray(fresh.sales)) {
+          fresh.sales.forEach(function (s) { fixSeasonRecord(s, curSeason); });
+          state.sales = fresh.sales;
+        }
+        await store.set({ sales: state.sales });
+      } catch (e) { /* ignore */ }
+    }
     state.diag = Array.isArray(data.diag) ? data.diag : [];
     affCache = {};
     detailCatCache = {};
-    /* 默认展示当前赛季 */
-    filters.season = curSeason;
+    /* 首次打开默认展示当前赛季；后续刷新保留用户正在看的赛季（失效时回落到当前赛季） */
+    var seasonsNow = allSeasons();
+    if (!filtersInitialized) {
+      filters.season = curSeason;
+      filtersInitialized = true;
+    } else if (filters.season && seasonsNow.indexOf(filters.season) === -1) {
+      filters.season = curSeason;
+    }
     renderAll();
     maybeAutoRefresh();
   }
 
   async function saveSales() {
-    await store.set({ sales: state.sales });
+    /* 与存储中的最新记录合并，避免用旧内存快照覆盖后台刚抓进来的新记录 */
+    try {
+      var data = await store.get('sales');
+      var latest = Array.isArray(data.sales) ? data.sales : [];
+      var map = {};
+      var i;
+      for (i = 0; i < state.sales.length; i++) {
+        var lr = state.sales[i];
+        if (lr && lr.id && !deletedIds[lr.id]) map[lr.id] = lr;
+      }
+      for (i = 0; i < latest.length; i++) {
+        var r = latest[i];
+        if (r && r.id && !deletedIds[r.id] && !map[r.id]) map[r.id] = r;
+      }
+      state.sales = Object.keys(map).map(function (k) { return map[k]; });
+      await store.set({ sales: state.sales });
+    } catch (e) {
+      await store.set({ sales: state.sales });
+    } finally {
+      deletedIds = {};
+    }
     renderAll();
   }
 
@@ -1874,6 +1923,7 @@
     var s = findSale(currentDetailId);
     if (!s) return;
     if (!confirm('确定删除这条记录？\n\n' + (s.name || s.typeLine) + ' · ' + EX.fmtPrice(s.price) + '\n\n删除后不可恢复（除非你有备份）。')) return;
+    deletedIds[currentDetailId] = 1;
     state.sales = state.sales.filter(function (x) { return x.id !== currentDetailId; });
     saveSales();
     closeDetail();
