@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "PoE2 售出账本 (Sales Ledger)",
+  "version": "1.8.0",
+  "description": "自动抓取 PoE2 官方交易 History（国际服 & 腾讯国服）的售出记录，按赛季与类型分类整理成本地账本；支持筛选统计、手动补录、词条分类视图、完整词缀/符文/技能详情、英文词条中文翻译与神圣石汇率换算。",
+  "minimum_chrome_version": "111",
+  "permissions": [
+    "storage",
+    "unlimitedStorage"
+  ],
+  "host_permissions": [
+    "https://*.pathofexile.com/*",
+    "https://*.pathofexile2.com/*",
+    "https://poe.ninja/*",
+    "https://poe.game.qq.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "打开 PoE2 售出账本"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.pathofexile.com/trade/*",
+        "https://*.pathofexile.com/trade2/*",
+        "https://*.pathofexile2.com/trade/*",
+        "https://*.pathofexile2.com/trade2/*",
+        "https://poe.game.qq.com/trade/*",
+        "https://poe.game.qq.com/trade2/*"
+      ],
+      "js": [
+        "content-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://*.pathofexile.com/trade/*",
+        "https://*.pathofexile.com/trade2/*",
+        "https://*.pathofexile2.com/trade/*",
+        "https://*.pathofexile2.com/trade2/*",
+        "https://poe.game.qq.com/trade/*",
+        "https://poe.game.qq.com/trade2/*"
+      ],
+      "js": [
+        "extractor.js",
+        "content-main.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

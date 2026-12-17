@@ -1,0 +1,110 @@
+/* PoE2 售出账本 — Service Worker：合并存储、未读角标、消息路由 */
+'use strict';
+
+var KEY_SALES = 'sales';
+var KEY_UNSEEN = 'unseenCount';
+var KEY_DIAG = 'diag';
+var KEY_SETTINGS = 'settings';
+
+function setBadge(n) {
+  try {
+    var text = n > 0 ? (n > 99 ? '99+' : String(n)) : '';
+    chrome.action.setBadgeText({ text: text });
+    chrome.action.setBadgeBackgroundColor({ color: '#7c4dff' });
+    if (chrome.action.setBadgeTextColor) chrome.action.setBadgeTextColor({ color: '#ffffff' });
+  } catch (e) { /* ignore */ }
+}
+
+chrome.action.onClicked.addListener(function () {
+  try { chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') }); } catch (e) { /* ignore */ }
+});
+
+chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+  if (!msg || typeof msg !== 'object') return;
+
+  if (msg.type === 'ingest') {
+    (async function () {
+      try {
+        var data = await chrome.storage.local.get([KEY_SALES, KEY_UNSEEN, KEY_SETTINGS]);
+        var existing = Array.isArray(data[KEY_SALES]) ? data[KEY_SALES] : [];
+        var st = data[KEY_SETTINGS] && typeof data[KEY_SETTINGS] === 'object' ? data[KEY_SETTINGS] : {};
+        var curSeason = (typeof st.currentSeason === 'string' && st.currentSeason.trim()) ? st.currentSeason.trim() : '1.0';
+        var map = new Map();
+        for (var i = 0; i < existing.length; i++) {
+          if (existing[i] && existing[i].id) map.set(existing[i].id, existing[i]);
+        }
+        var added = 0;
+        var sales = Array.isArray(msg.sales) ? msg.sales : [];
+        for (var j = 0; j < sales.length; j++) {
+          var s = sales[j];
+          if (s && s.id && !map.has(s.id)) {
+            if (typeof s.season !== 'string' || !s.season.trim()) s.season = curSeason;
+            else s.season = s.season.trim();
+            map.set(s.id, s);
+            added++;
+          }
+        }
+        if (added > 0) {
+          var merged = Array.from(map.values()).sort(function (a, b) { return (b.time || 0) - (a.time || 0); });
+          var unseen = (Number(data[KEY_UNSEEN]) || 0) + added;
+          var patch = {};
+          patch[KEY_SALES] = merged;
+          patch[KEY_UNSEEN] = unseen;
+          await chrome.storage.local.set(patch);
+          setBadge(unseen);
+        }
+        sendResponse({ ok: true, added: added, total: map.size });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e && e.message || e) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'seen') {
+    (async function () {
+      try {
+        var patch = {}; patch[KEY_UNSEEN] = 0;
+        await chrome.storage.local.set(patch);
+        setBadge(0);
+        sendResponse({ ok: true });
+      } catch (e) { sendResponse({ ok: false }); }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'diag') {
+    (async function () {
+      try {
+        var data = await chrome.storage.local.get(KEY_DIAG);
+        var diag = Array.isArray(data[KEY_DIAG]) ? data[KEY_DIAG] : [];
+        diag.unshift(Object.assign({ at: Date.now() }, msg.entry || {}));
+        var patch = {}; patch[KEY_DIAG] = diag.slice(0, 10);
+        await chrome.storage.local.set(patch);
+        sendResponse({ ok: true });
+      } catch (e) { sendResponse({ ok: false }); }
+    })();
+    return true;
+  }
+});
+
+chrome.runtime.onInstalled.addListener(function () {
+  (async function () {
+    try {
+      var data = await chrome.storage.local.get([KEY_UNSEEN, KEY_SETTINGS]);
+      if (!data[KEY_SETTINGS]) {
+        var patch = {};
+        patch[KEY_SETTINGS] = { rates: { divine: 170, chaos: 8, exalted: 1 }, currentSeason: '1.0' };
+        await chrome.storage.local.set(patch);
+      }
+      setBadge(Number(data[KEY_UNSEEN]) || 0);
+    } catch (e) { /* ignore */ }
+  })();
+});
+
+// Service worker 冷启动时恢复角标
+try {
+  chrome.storage.local.get(KEY_UNSEEN).then(function (data) {
+    setBadge(Number(data && data[KEY_UNSEEN]) || 0);
+  }).catch(function () {});
+} catch (e) { /* ignore */ }

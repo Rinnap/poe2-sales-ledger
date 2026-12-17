@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PoE2 售出账本</title>
+<link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <img src="icons/icon48.png" alt="">
+    <div>
+      <h1>PoE2 售出账本</h1>
+      <p class="sub">自动同步官方交易 History · 本地存储 · 可导出</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <a class="btn ghost" id="openHistory" href="https://www.pathofexile.com/trade2/history" target="_blank" rel="noopener" title="在交易站打开 History 页面并登录，扩展会自动抓取卖单；若站点已迁到 pathofexile2.com，请手动打开 pathofexile2.com/trade/history">打开官方 History ↗</a>
+    <button class="btn primary" id="btnAdd">＋ 手动补录</button>
+    <button class="btn ghost" id="btnExportCsv">导出 CSV</button>
+    <button class="btn ghost" id="btnExportJson">导出 JSON</button>
+    <button class="btn ghost" id="btnImport">导入备份</button>
+    <button class="btn ghost" id="btnSettings">设置</button>
+  </div>
+</header>
+
+<main>
+  <nav class="season-bar" id="seasonBar" aria-label="按赛季筛选"></nav>
+
+  <section class="cards" id="cards"></section>
+
+  <section class="panel-grid">
+    <div class="panel">
+      <h2>近 14 天收入 <span class="hint">折合神圣石（按当前汇率）</span></h2>
+      <div id="chart" class="chart"></div>
+    </div>
+    <div class="panel">
+      <h2>按类型汇总 <span class="hint" id="catHint">成交笔数 · 折合神圣石</span></h2>
+      <div id="catBars" class="cat-bars"></div>
+    </div>
+  </section>
+
+  <div class="view-tabs" id="viewTabs">
+    <button class="vtab active" data-view="list">成交列表</button>
+    <button class="vtab" data-view="mods">词条视图</button>
+    <span class="vt-hint">词条视图按词缀类型（生命 / 抗性 / 伤害 / 技能等级…）归类，点击任意条目查看完整属性</span>
+  </div>
+
+  <section class="panel table-panel" id="listPanel">
+    <div class="filters">
+      <input id="fq" type="search" placeholder="搜索：名称 / 基底 / 词缀 / 买家 / 备注">
+      <select id="fcat"><option value="">全部分类</option></select>
+      <select id="fmod"><option value="">全部词条分类</option></select>
+      <select id="fcur"><option value="">全部通货</option></select>
+      <select id="frange">
+        <option value="all">全部时间</option>
+        <option value="today">今天</option>
+        <option value="7">近 7 天</option>
+        <option value="30">近 30 天</option>
+      </select>
+      <select id="fsort">
+        <option value="time_desc">时间：新 → 旧</option>
+        <option value="time_asc">时间：旧 → 新</option>
+        <option value="price_desc">价格：高 → 低</option>
+        <option value="price_asc">价格：低 → 高</option>
+      </select>
+      <span class="count" id="rowCount"></span>
+    </div>
+    <div class="table-wrap">
+      <table id="salesTable">
+        <thead>
+          <tr>
+            <th style="width:142px" class="sortable" data-sortkey="time">成交时间 <span class="sort-ind"></span></th>
+            <th>物品</th>
+            <th style="width:114px">分类</th>
+            <th style="width:154px" title="武器：DPS/伤害范围/攻速/暴击；防具：能量护盾/护甲/闪避/格挡；首饰与珠宝：总点伤/精魂/生命/抗性等">核心属性</th>
+            <th style="width:142px" class="sortable" data-sortkey="price" title="点击按成交价排序（折合神圣石）">成交价 <span class="sort-ind"></span></th>
+            <th style="width:64px">来源</th>
+            <th style="width:72px"></th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+      <div id="empty" class="empty hidden">
+        <p>还没有任何成交记录。</p>
+        <p class="small">去官方交易站打开 <a id="emptyHistoryLink" href="https://www.pathofexile.com/trade2/history" target="_blank" rel="noopener">History 页面</a>（登录状态下），扩展会自动抓取卖单并累积在这里；也可以点右上角「＋ 手动补录」。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel mods-panel hidden" id="modsPanel">
+    <div class="mods-toolbar">
+      <input id="mq" type="search" placeholder="在词条视图里搜索：物品名 / 基底 / 词条文本">
+      <div class="mods-stats" id="modStats"></div>
+    </div>
+    <div class="mods-chips" id="modChips"></div>
+    <div class="mods-sections" id="modSections"></div>
+    <div id="modsEmpty" class="empty hidden"></div>
+  </section>
+
+  <footer>
+    数据只保存在本机浏览器（chrome.storage.local），不会上传到任何服务器。
+    官方 History 只保留近期记录，建议每隔几天打开一次 History 页面，让扩展把新卖单累积下来；解析失败时的原始样本可在「设置 → 导出诊断」里发给我排查。
+  </footer>
+</main>
+
+<!-- 详情 / 编辑 -->
+<div class="overlay hidden" id="detailOverlay">
+  <div class="modal wide">
+    <div class="modal-head">
+      <h3>成交详情</h3>
+      <button class="icon-btn" data-close="detailOverlay">✕</button>
+    </div>
+    <div class="modal-body" id="detailBody"></div>
+  </div>
+</div>
+
+<!-- 手动补录 -->
+<div class="overlay hidden" id="addOverlay">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>手动补录成交</h3>
+      <button class="icon-btn" data-close="addOverlay">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="field">
+        <span>物品文本（游戏内把鼠标放在物品上按 Ctrl+C / Ctrl+Alt+C 复制后粘贴；支持国服中文文本、国际服英文文本及交易站物品 JSON）</span>
+        <textarea id="addText" rows="9" placeholder="物品类别: 长杖&#10;稀有度: 稀有&#10;..."></textarea>
+      </label>
+      <div class="row3">
+        <label class="field">
+          <span>成交价</span>
+          <input id="addAmount" type="number" min="0" step="any" placeholder="10">
+        </label>
+        <label class="field">
+          <span>通货</span>
+          <input id="addCurrency" list="curList" value="divine" placeholder="divine / exalted / chaos">
+        </label>
+        <label class="field">
+          <span>成交时间</span>
+          <input id="addTime" type="datetime-local">
+        </label>
+      </div>
+      <div class="row3">
+        <label class="field">
+          <span>分类（默认自动识别）</span>
+          <select id="addCat"><option value="">自动识别</option></select>
+        </label>
+        <label class="field">
+          <span>赛季</span>
+          <input id="addSeason" type="text" list="seasonList" placeholder="例如 1.0">
+        </label>
+        <label class="field">
+          <span>买家 / 备注</span>
+          <input id="addNote" type="text" placeholder="例如：交易频道议价成交">
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" data-close="addOverlay">取消</button>
+        <button class="btn primary" id="addSave">保存记录</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 设置 -->
+<div class="overlay hidden" id="settingsOverlay">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>设置</h3>
+      <button class="icon-btn" data-close="settingsOverlay">✕</button>
+    </div>
+    <div class="modal-body">
+      <h4>赛季</h4>
+      <label class="field">
+        <span>当前赛季（新抓取 / 新补录的记录会自动归入当前赛季）</span>
+        <input id="seasonCurrent" type="text" list="seasonList" placeholder="例如 1.0">
+      </label>
+      <p class="small">新赛季开始时把这里改成新赛季名称（例如 1.1）并保存：之后新入账的记录归入新赛季，旧记录仍保留在原赛季。也可以直接点首页上方的「＋ 新赛季」。想改某条旧记录的赛季，可在详情里单独修改。</p>
+
+      <h4>交易站区服</h4>
+      <label class="field">
+        <span>账本从哪个交易站抓取成交记录</span>
+        <select id="serverSel">
+          <option value="auto">自动识别（按记录来源页面判断）</option>
+          <option value="intl">国际服（pathofexile.com / pathofexile2.com）</option>
+          <option value="cn">国服 · 腾讯（poe.game.qq.com）</option>
+        </select>
+      </label>
+      <p class="small" id="serverHint"></p>
+
+      <h4>汇率（用于折合神圣石统计）</h4>
+      <div class="row2">
+        <label class="field">
+          <span>1 神圣石 = ? 崇高石</span>
+          <input id="rateDivine" type="number" step="any" min="0">
+        </label>
+        <label class="field">
+          <span>1 混沌石 = ? 崇高石</span>
+          <input id="rateChaos" type="number" step="any" min="0">
+        </label>
+      </div>
+      <label class="check-line"><input id="autoRate" type="checkbox" checked> 每次打开账本时自动更新当前赛季实时汇率（来源 poe.ninja）</label>
+      <div class="rate-row">
+        <button class="btn ghost" id="btnRateNow" type="button">立即刷新汇率</button>
+        <span class="rate-status" id="rateStatus"></span>
+      </div>
+      <p class="small">自动更新会同时刷新「神圣石 / 混沌石」对崇高石的比例（仅国际服 poe.ninja 数据）；国服请直接手动填写并保存，自动更新对国服不生效。未设置汇率的通货（如镜、远古石等）不会折算，只按原币种统计。</p>
+
+      <h4>数据</h4>
+      <div class="data-actions">
+        <button class="btn ghost" id="btnDiag">导出诊断数据</button>
+        <button class="btn ghost danger" id="btnClear">清空全部记录</button>
+      </div>
+      <p class="small" id="diagInfo"></p>
+
+      <div class="modal-actions">
+        <button class="btn ghost" data-close="settingsOverlay">取消</button>
+        <button class="btn primary" id="settingsSave">保存设置</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<datalist id="seasonList"></datalist>
+
+<datalist id="curList">
+  <option value="divine"></option>
+  <option value="exalted"></option>
+  <option value="chaos"></option>
+  <option value="mirror"></option>
+  <option value="alch"></option>
+  <option value="vaal"></option>
+  <option value="regal"></option>
+  <option value="annul"></option>
+  <option value="ancient"></option>
+  <option value="fracturing"></option>
+</datalist>
+
+<input type="file" id="fileImport" accept=".json,application/json" hidden>
+
+<script src="extractor.js"></script>
+<script src="dashboard.js"></script>
+</body>
+</html>

@@ -1,0 +1,2059 @@
+/* PoE2 / PoE1 售出账本 — 账本页面逻辑 */
+(function () {
+  'use strict';
+
+  var EX = globalThis.LedgerExtract;
+  var store = chrome.storage.local;
+
+  var state = {
+    sales: [],
+    settings: { rates: { divine: 170, chaos: 8, exalted: 1 }, ratesByGame: {}, ratesGame: 'poe2', autoRate: true, rateMeta: null, server: 'auto', game: 'auto', currentSeason: '1.0' },
+    diag: []
+  };
+  var filters = { q: '', cat: '', cur: '', range: 'all', sort: 'time_desc', fmod: '', view: 'list', modCat: '', mq: '', season: '' };
+  var currentDetailId = null;
+  var seasonTagVisible = false;
+
+  function $(id) { return document.getElementById(id); }
+
+  function hasCJK(s) { return /[\u3400-\u9fff]/.test(String(s == null ? '' : s)); }
+
+  /* 当前交易站区服：'cn' 国服（腾讯 poe.game.qq.com）/ 'intl' 国际服 */
+  function effServer() {
+    if (state.settings.server === 'cn' || state.settings.server === 'intl') return state.settings.server;
+    for (var i = 0; i < state.sales.length; i++) {
+      var pg = String((state.sales[i] && state.sales[i].page) || '');
+      if (/poe\.game\.qq\.com/i.test(pg)) return 'cn';
+      if (/pathofexile2?\.com/i.test(pg)) return 'intl';
+    }
+    return 'intl';
+  }
+
+  /* 当前游戏版本：'poe1' / 'poe2'（按设置或已抓取记录的来源页面判断，默认 PoE2） */
+  function inferGameFromSales(sales) {
+    var arr = sales || state.sales || [];
+    for (var i = 0; i < arr.length; i++) {
+      var s = arr[i] || {};
+      var pg = String(s.page || '');
+      if (/poe\.game\.qq\.com\/trade2|\/trade2\/|pathofexile2\.com\/trade/i.test(pg)) return 'poe2';
+      if (/poe\.game\.qq\.com\/trade\/|pathofexile\.com\/trade\//i.test(pg)) return 'poe1';
+      if (s.game === 'poe1' || s.game === 'poe2') return s.game;
+    }
+    return 'poe2';
+  }
+  function effGame() {
+    if (state.settings.game === 'poe1' || state.settings.game === 'poe2') return state.settings.game;
+    return inferGameFromSales();
+  }
+  function defaultRates(game) {
+    return game === 'poe1'
+      ? { divine: 230, exalted: 1.3, chaos: 1 }
+      : { divine: 170, chaos: 8, exalted: 1 };
+  }
+  function normalizeRates(game, r) {
+    var out = Object.assign({}, defaultRates(game), r && typeof r === 'object' ? r : {});
+    out.divine = Number(out.divine) > 0 ? Number(out.divine) : defaultRates(game).divine;
+    if (game === 'poe1') {
+      out.exalted = Number(out.exalted) > 0 ? Number(out.exalted) : defaultRates(game).exalted;
+      out.chaos = 1;
+    } else {
+      out.chaos = Number(out.chaos) > 0 ? Number(out.chaos) : defaultRates(game).chaos;
+      out.exalted = 1;
+    }
+    return out;
+  }
+  function gameRates(game) {
+    var rb = state.settings.ratesByGame || {};
+    if (rb[game]) return normalizeRates(game, rb[game]);
+    if (state.settings.ratesGame === game && state.settings.rates) return normalizeRates(game, state.settings.rates);
+    return normalizeRates(game, null);
+  }
+  /* 折合统计的基准货币：PoE2 用崇高石，PoE1 用混沌石 */
+  function baseLabel() { return effGame() === 'poe1' ? '混沌石' : '崇高石'; }
+
+  function historyUrl() {
+    var cn = effServer() === 'cn';
+    if (effGame() === 'poe1') return cn ? 'https://poe.game.qq.com/trade/history' : 'https://www.pathofexile.com/trade/history';
+    return cn ? 'https://poe.game.qq.com/trade2/history' : 'https://www.pathofexile.com/trade2/history';
+  }
+  function applyServerUI() {
+    var cn = effServer() === 'cn';
+    var g = effGame();
+    var a = $('openHistory');
+    if (a) {
+      a.href = historyUrl();
+      a.title = cn
+        ? '在腾讯国服交易站打开 History 页面并登录，扩展会自动抓取卖单'
+        : (g === 'poe1'
+          ? '在 PoE1 国际服交易站打开 History 页面（pathofexile.com/trade/history）并登录，扩展会自动抓取卖单'
+          : '在交易站打开 History 页面并登录，扩展会自动抓取卖单；若站点已迁到 pathofexile2.com，请手动打开 pathofexile2.com/trade/history');
+    }
+    var el = $('emptyHistoryLink');
+    if (el) el.href = historyUrl();
+    var addHint = $('addText');
+    if (addHint) {
+      addHint.placeholder = cn
+        ? (g === 'poe1' ? '物品类别: 法杖\n稀有度: 稀有\n物品等级: 86\n...' : '物品类别: 长杖\n稀有度: 稀有\n...')
+        : (g === 'poe1' ? 'Item Class: Staves\nRarity: Rare\nItem Level: 86\n...' : 'Item Class: Rings\nRarity: Rare\n...');
+    }
+    var h1 = document.querySelector('.brand h1');
+    if (h1) h1.textContent = g === 'poe1' ? 'PoE1 售出账本' : 'PoE2 售出账本';
+    document.title = g === 'poe1' ? 'PoE1 售出账本' : 'PoE2 售出账本';
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function fmtTime(ms) {
+    var d = new Date(ms);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function toLocalInput(ms) {
+    var d = new Date(ms || Date.now());
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function dayStart(ms) {
+    var d = new Date(ms);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  }
+  function fmtEx(n) {
+    if (n == null || !isFinite(n)) return '—';
+    var r = Math.round(n * 10) / 10;
+    if (Math.abs(r) >= 1000) r = Math.round(r);
+    return r.toLocaleString('en-US', { maximumFractionDigits: 1 });
+  }
+  function fmtAmt(n) {
+    if (n == null || !isFinite(n)) return '0';
+    return (Math.round(n * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  }
+  function divRate() {
+    var d = Number(state.settings.rates && state.settings.rates.divine);
+    return isFinite(d) && d > 0 ? d : 170;
+  }
+  function fmtDivFromEx(ex) {
+    if (ex == null || !isFinite(ex)) return '—';
+    var d = ex / divRate();
+    if (d > 0 && d < 1) return String(Math.round(d * 1000) / 1000);
+    if (d >= 1000) return Math.round(d).toLocaleString('en-US');
+    return (Math.round(d * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  }
+  function fmtRate(n) {
+    if (n == null || !isFinite(n)) return '—';
+    return String(Math.round(n * 100) / 100);
+  }
+  function rateStamp(ms) {
+    if (!ms) return '';
+    var d = new Date(ms);
+    return pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function rateInfoText() {
+    var m = state.settings.rateMeta;
+    var g = effGame();
+    var metaOk = m && m.updatedAt && ((m.game || 'poe2') === g);
+    if (effServer() === 'cn') return '国服汇率（手动设置）· 1 神圣石 = ' + fmtRate(divRate()) + ' ' + baseLabel();
+    if (!metaOk) return '汇率未自动更新 · 1 神圣石 = ' + fmtRate(divRate()) + ' ' + baseLabel();
+    return '1 神圣石 ≈ ' + fmtRate(divRate()) + ' ' + baseLabel() + (m.league ? ' · ' + m.league : '') + ' · ' + rateStamp(m.updatedAt) + ' 更新';
+  }
+  var detailCatCache = {};
+  function detailCatOf(s) {
+    if (!s) return '其他';
+    if (s.catOverride) return String(s.catOverride);
+    if (detailCatCache[s.id] != null) return detailCatCache[s.id];
+    var d = '';
+    try { d = EX.detailCategory ? EX.detailCategory(s) : ''; } catch (e) { d = ''; }
+    d = d || s.category || '其他';
+    if (s.id) detailCatCache[s.id] = d;
+    return d;
+  }
+  function allDetailCats(list) {
+    var set = {};
+    (list || state.sales).forEach(function (s) { set[detailCatOf(s)] = 1; });
+    var arr = Object.keys(set);
+    arr.sort(function (a, b) { return a.localeCompare(b, 'zh-Hans-CN'); });
+    return arr;
+  }
+  function effCat(s) { return detailCatOf(s); }
+  function exOf(s) { return EX.priceToEx(s.price, state.settings.rates); }
+
+  /* ---------- 赛季 ---------- */
+
+  var DEFAULT_SEASON = '1.0';
+  function seasonOf(s) {
+    var v = s && s.season != null ? String(s.season).trim() : '';
+    return v || state.settings.currentSeason || DEFAULT_SEASON;
+  }
+  function seasonLabel(name) {
+    var n = String(name == null ? '' : name).trim() || DEFAULT_SEASON;
+    return /赛季|season|league/i.test(n) ? n : n + ' 赛季';
+  }
+  function seasonKey(name) {
+    var m = String(name || '').match(/\d+(?:\.\d+)*/);
+    return m ? m[0].split('.').map(function (x) { return parseInt(x, 10) || 0; }) : null;
+  }
+  /* 新赛季靠前：按版本号数字比较（1.10 > 1.2 > 1.0），没有数字的按名称倒序 */
+  function seasonCmp(a, b) {
+    var ka = seasonKey(a), kb = seasonKey(b);
+    if (ka && kb) {
+      for (var i = 0; i < Math.max(ka.length, kb.length); i++) {
+        var x = ka[i] || 0, y = kb[i] || 0;
+        if (x !== y) return y - x;
+      }
+    } else if (ka) return -1;
+    else if (kb) return 1;
+    return String(b).localeCompare(String(a), 'zh-Hans-CN');
+  }
+  function allSeasons() {
+    var set = {};
+    state.sales.forEach(function (s) { if (s) set[seasonOf(s)] = 1; });
+    if (state.settings.currentSeason) set[state.settings.currentSeason] = 1;
+    return Object.keys(set).sort(seasonCmp);
+  }
+  function scopedSales() {
+    if (!filters.season) return state.sales;
+    return state.sales.filter(function (s) { return seasonOf(s) === filters.season; });
+  }
+  function nextSeasonName(cur) {
+    var s = String(cur == null ? '' : cur).trim();
+    var m = s.match(/^(.*?)(\d+)(?:\.(\d+))?(.*)$/);
+    if (!m) return s ? s + '.1' : DEFAULT_SEASON;
+    var minor = m[3] != null ? String(parseInt(m[3], 10) + 1) : '1';
+    return m[1] + m[2] + '.' + minor + m[4];
+  }
+  function rarityClass(r) {
+    if (r === '普通') return 'rar-normal';
+    if (r === '魔法') return 'rar-magic';
+    if (r === '稀有') return 'rar-rare';
+    if (r === '传奇') return 'rar-unique';
+    return '';
+  }
+  function allModsText(s) {
+    var out = [];
+    var mods = EX.recordMods ? EX.recordMods(s) : (s.mods || {});
+    Object.keys(mods).forEach(function (k) { if (Array.isArray(mods[k])) out = out.concat(mods[k]); });
+    return out;
+  }
+  function modLineZh(line) {
+    return (EX.modZh ? EX.modZh(line) : line);
+  }
+  function allModsZhText(s) {
+    return allModsText(s).map(modLineZh);
+  }
+
+  /* ---------- 词条解析缓存与小组件 ---------- */
+
+  var affCache = {};
+  var expandedCats = {};
+
+  function affOf(s) {
+    var empty = { affixes: [], counts: {}, cats: [] };
+    if (!s || !s.id) return empty;
+    var cached = affCache[s.id];
+    if (cached) return cached;
+    var affixes = EX.parseAffixes(s);
+    var counts = {};
+    affixes.forEach(function (a) {
+      (a.cats || []).forEach(function (k) { counts[k] = (counts[k] || 0) + 1; });
+    });
+    var cats = Object.keys(counts).map(function (k) {
+      var m = EX.modCat(k);
+      return { key: k, label: m.label, color: m.color, count: counts[k] };
+    }).sort(function (a, b) {
+      if (b.count !== a.count) return b.count - a.count;
+      if (a.key === 'other') return 1;
+      if (b.key === 'other') return -1;
+      return 0;
+    });
+    var res = { affixes: affixes, counts: counts, cats: cats };
+    affCache[s.id] = res;
+    return res;
+  }
+
+  function mcatStyle(color) {
+    return 'color:' + color + ';border-color:' + color + '66;background:' + color + '1f';
+  }
+
+  function mcatChip(key, extra) {
+    var m = EX.modCat(key);
+    return '<span class="mcat' + (extra ? ' ' + extra : '') + '" style="' + mcatStyle(m.color) + '">' + esc(m.label) + '</span>';
+  }
+
+  function hlNums(text) {
+    var s = String(text == null ? '' : text);
+    var re = /[+-]?\d+(?:\.\d+)?%?/g;
+    var out = '', last = 0, m;
+    while ((m = re.exec(s))) {
+      out += esc(s.slice(last, m.index)) + '<b class="mnum">' + esc(m[0]) + '</b>';
+      last = m.index + m[0].length;
+    }
+    return out + esc(s.slice(last));
+  }
+
+  /* ================= 加载与保存 ================= */
+
+  async function load() {
+    var data = await store.get(['sales', 'settings', 'diag']);
+    state.sales = Array.isArray(data.sales) ? data.sales : [];
+    var st = (data.settings && typeof data.settings === 'object') ? data.settings : {};
+    var gameSetting = (st.game === 'poe1' || st.game === 'poe2') ? st.game : 'auto';
+    var g = gameSetting === 'auto' ? inferGameFromSales(state.sales) : gameSetting;
+    var rb = (st.ratesByGame && typeof st.ratesByGame === 'object') ? st.ratesByGame : {};
+    var rawRates;
+    if (rb[g]) rawRates = rb[g];
+    else if (!st.ratesGame || st.ratesGame === g) rawRates = st.rates;
+    else rawRates = null;
+    var rates = normalizeRates(g, rawRates);
+    rb[g] = rates;
+    var curSeason = (typeof st.currentSeason === 'string' && st.currentSeason.trim()) ? st.currentSeason.trim() : DEFAULT_SEASON;
+    state.settings = {
+      rates: rates,
+      ratesByGame: rb,
+      ratesGame: g,
+      autoRate: st.autoRate !== false,
+      rateMeta: st.rateMeta || null,
+      server: (st.server === 'intl' || st.server === 'cn') ? st.server : 'auto',
+      game: gameSetting,
+      currentSeason: curSeason
+    };
+    /* 旧版本记录没有赛季字段：统一归入当前赛季，并只回写一次 */
+    var seasonBackfill = false;
+    state.sales.forEach(function (s) {
+      if (!s) return;
+      var old = typeof s.season === 'string' ? s.season.trim() : '';
+      if (!old) { s.season = curSeason; seasonBackfill = true; }
+      else if (old !== s.season) { s.season = old; seasonBackfill = true; }
+    });
+    if (seasonBackfill) await store.set({ sales: state.sales });
+    state.diag = Array.isArray(data.diag) ? data.diag : [];
+    affCache = {};
+    detailCatCache = {};
+    renderAll();
+    maybeAutoRefresh();
+  }
+
+  async function saveSales() {
+    await store.set({ sales: state.sales });
+    renderAll();
+  }
+
+  async function saveSettings() {
+    await store.set({ settings: state.settings });
+  }
+
+  /* ================= 实时汇率（poe.ninja PoE2 经济接口） ================= */
+
+  var rateFetching = false;
+  var lastRateAttempt = 0;
+
+  function setRateStatus(text, kind) {
+    var el = $('rateStatus');
+    if (el) {
+      el.textContent = text;
+      el.className = 'rate-status' + (kind ? ' ' + kind : '');
+    }
+  }
+
+  function fetchJsonWithTimeout(url, ms) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var timer = setTimeout(function () {
+        if (!done) { done = true; reject(new Error('请求超时')); }
+      }, ms || 8000);
+      fetch(url, { headers: { 'Accept': 'application/json' }, cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }).then(function (j) {
+        if (!done) { done = true; clearTimeout(timer); resolve(j); }
+      }).catch(function (e) {
+        if (!done) { done = true; clearTimeout(timer); reject(e); }
+      });
+    });
+  }
+
+  async function refreshRates(manual) {
+    var g = effGame();
+    if (effServer() === 'cn') {
+      setRateStatus(g === 'poe1'
+        ? '腾讯国服的通货比例与 poe.ninja 不同，无法自动获取；请手动填写（1 神圣石 / 1 崇高石 = ? 混沌石）。'
+        : '腾讯国服的通货比例与 poe.ninja 不同，无法自动获取；请手动填写（1 神圣石 / 1 混沌石 = ? 崇高石）。', 'err');
+      return;
+    }
+    if (rateFetching) return;
+    rateFetching = true;
+    lastRateAttempt = Date.now();
+    setRateStatus('正在获取当前赛季实时汇率…', 'pending');
+    try {
+      var apiBase = g === 'poe1' ? 'https://poe.ninja/poe1' : 'https://poe.ninja/poe2';
+      var meta = state.settings.rateMeta;
+      var metaMatch = meta && meta.updatedAt && ((meta.game || 'poe2') === g);
+      var league = '';
+      try {
+        var idx = await fetchJsonWithTimeout(apiBase + '/api/data/index-state', 7000);
+        league = EX.pickNinjaLeague(idx);
+      } catch (e1) { /* 忽略，退回备用赛季 */ }
+      if (!league) league = (metaMatch && meta.league) || 'Standard';
+      var url = apiBase + '/api/economy/exchange/current/overview?league=' + encodeURIComponent(league) + '&type=Currency';
+      var data = await fetchJsonWithTimeout(url, 8000);
+      var parsed = EX.parseNinjaRates(data);
+      if (!parsed) throw new Error('响应中没有可用的兑换比例');
+      var nextRates = g === 'poe1'
+        ? normalizeRates('poe1', { divine: parsed.divine, exalted: parsed.exalted || 1, chaos: 1 })
+        : normalizeRates('poe2', { divine: parsed.divine, chaos: parsed.chaos || 8, exalted: 1 });
+      var rb = Object.assign({}, state.settings.ratesByGame || {});
+      rb[g] = nextRates;
+      state.settings.rates = nextRates;
+      state.settings.ratesByGame = rb;
+      state.settings.ratesGame = g;
+      state.settings.rateMeta = { updatedAt: Date.now(), league: league, source: 'poe.ninja', game: g, divine: nextRates.divine, chaos: nextRates.chaos, exalted: nextRates.exalted };
+      await saveSettings();
+      renderAll();
+      if (typeof syncGameUI === 'function') syncGameUI();
+      if (g === 'poe1') {
+        setRateStatus('已更新：1 神圣石 ≈ ' + fmtRate(nextRates.divine) + ' 混沌石' + (nextRates.exalted ? '，1 崇高石 ≈ ' + fmtRate(nextRates.exalted) + ' 混沌石' : '') + '（' + league + '）', 'ok');
+      } else {
+        setRateStatus('已更新：1 神圣石 ≈ ' + fmtRate(nextRates.divine) + ' 崇高石' + (nextRates.chaos ? '，1 混沌石 ≈ ' + fmtRate(nextRates.chaos) + ' 崇高石' : '') + '（' + league + '）', 'ok');
+      }
+    } catch (e) {
+      var hasOld = state.settings.rateMeta && state.settings.rateMeta.updatedAt && ((state.settings.rateMeta.game || 'poe2') === g);
+      setRateStatus('更新失败（' + (e && e.message || e) + '），继续使用' + (hasOld ? '上次汇率 ' : '当前汇率 ') + fmtRate(divRate()) + ' ' + baseLabel() + '/神圣石', 'err');
+    } finally {
+      rateFetching = false;
+    }
+  }
+
+  function maybeAutoRefresh() {
+    if (effServer() === 'cn') return;
+    if (!state.settings.autoRate) return;
+    if (rateFetching) return;
+    if (Date.now() - lastRateAttempt < 60000) return;
+    refreshRates(false);
+  }
+
+  /* ================= 渲染 ================= */
+
+  function renderAll() {
+    applyServerUI();
+    var seasons = allSeasons();
+    if (filters.season && seasons.indexOf(filters.season) === -1) {
+      filters.season = '';
+      seasons = allSeasons();
+    }
+    refreshSeasonList(seasons);
+    renderSeasonBar(seasons);
+    refreshFilterOptions();
+    renderCards();
+    renderChart();
+    renderCatBars();
+    renderTable();
+    renderModsView();
+    setView(filters.view, true);
+  }
+
+  function refreshSeasonList(seasons) {
+    var dl = $('seasonList');
+    if (!dl) return;
+    var list = seasons || allSeasons();
+    dl.innerHTML = list.map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('');
+  }
+
+  function renderSeasonBar(seasons) {
+    var bar = $('seasonBar');
+    if (!bar) return;
+    var list = seasons || allSeasons();
+    var stats = {};
+    var allEx = 0;
+    state.sales.forEach(function (s) {
+      var k = seasonOf(s);
+      if (!stats[k]) stats[k] = { n: 0, ex: 0 };
+      stats[k].n++;
+      var ex = exOf(s);
+      if (ex != null) { stats[k].ex += ex; allEx += ex; }
+    });
+    var html = '<button type="button" class="stab' + (!filters.season ? ' active' : '') + '" data-season="">' +
+      '<span class="sname">全部赛季</span>' +
+      '<span class="smeta"><b>' + state.sales.length + '</b> 笔 · ' + esc(fmtDivFromEx(allEx)) + ' 神圣石</span>' +
+    '</button>';
+    list.forEach(function (name) {
+      var st = stats[name] || { n: 0, ex: 0 };
+      html += '<button type="button" class="stab' + (filters.season === name ? ' active' : '') + '" data-season="' + esc(name) + '">' +
+        '<span class="sname">' + esc(seasonLabel(name)) + (name === state.settings.currentSeason ? ' <em>当前</em>' : '') + '</span>' +
+        '<span class="smeta"><b>' + st.n + '</b> 笔 · ' + esc(fmtDivFromEx(st.ex)) + ' 神圣石</span>' +
+      '</button>';
+    });
+    html += '<button type="button" class="stab add" id="btnNewSeason" title="开始新赛季：后续抓取 / 补录的记录会归入新赛季，已有记录保持不变">＋ 新赛季</button>';
+    bar.innerHTML = html;
+    [].forEach.call(bar.querySelectorAll('.stab[data-season]'), function (b) {
+      b.addEventListener('click', function () {
+        var v = b.getAttribute('data-season') || '';
+        if (filters.season === v) return;
+        filters.season = v;
+        renderAll();
+      });
+    });
+    var nb = $('btnNewSeason');
+    if (nb) nb.addEventListener('click', startNewSeason);
+  }
+
+  async function startNewSeason() {
+    var cur = state.settings.currentSeason || DEFAULT_SEASON;
+    var def = nextSeasonName(cur);
+    var raw = window.prompt('开始新赛季\n\n请输入新赛季名称（例如 ' + def + '）。\n保存后，新抓取 / 新补录的记录会自动归入新赛季；已有记录保持原赛季不变。', def);
+    if (raw == null) return;
+    var name = String(raw).trim();
+    if (!name) { alert('赛季名称不能为空。'); return; }
+    if (name === cur) { alert('新赛季名称与当前赛季相同（' + cur + '）。'); return; }
+    state.settings.currentSeason = name;
+    await saveSettings();
+    if ($('seasonCurrent')) $('seasonCurrent').value = name;
+    filters.season = name;
+    renderAll();
+  }
+
+  function refreshFilterOptions() {
+    var scoped = scopedSales();
+    var cats = allDetailCats(scoped);
+    if (!cats.length) cats = EX.CATEGORIES.slice();
+    var fc = $('fcat');
+    var curVal = filters.cat;
+    fc.innerHTML = '<option value="">全部分类</option>' + cats.map(function (c) {
+      return '<option value="' + esc(c) + '">' + esc(c) + '</option>';
+    }).join('');
+    fc.value = cats.indexOf(curVal) !== -1 ? curVal : '';
+    filters.cat = fc.value;
+
+    var curs = {};
+    scoped.forEach(function (s) {
+      if (s.price && s.price.currency) curs[EX.normCurrency(s.price.currency)] = 1;
+    });
+    var list = Object.keys(curs).sort();
+    var fu = $('fcur');
+    var curC = filters.cur;
+    fu.innerHTML = '<option value="">全部通货</option>' + list.map(function (c) {
+      return '<option value="' + esc(c) + '">' + esc(EX.currencyZh(c)) + '</option>';
+    }).join('');
+    fu.value = list.indexOf(curC) !== -1 ? curC : '';
+    filters.cur = fu.value;
+
+    var modCounts = {};
+    scoped.forEach(function (s) {
+      affOf(s).cats.forEach(function (c) { modCounts[c.key] = (modCounts[c.key] || 0) + 1; });
+    });
+    var mkeys = Object.keys(modCounts).sort(function (a, b) {
+      if (modCounts[b] !== modCounts[a]) return modCounts[b] - modCounts[a];
+      return EX.modCat(a).label.localeCompare(EX.modCat(b).label);
+    });
+    var fm = $('fmod');
+    var curM = filters.fmod;
+    fm.innerHTML = '<option value="">全部词条分类</option>' + mkeys.map(function (k) {
+      return '<option value="' + esc(k) + '">' + esc(EX.modCat(k).label) + '（' + modCounts[k] + '）</option>';
+    }).join('');
+    fm.value = mkeys.indexOf(curM) !== -1 ? curM : '';
+    filters.fmod = fm.value;
+  }
+
+  function renderCards() {
+    var now = Date.now();
+    var todayStart = dayStart(now);
+    var weekStart = todayStart - 6 * 86400000;
+    var todayCount = 0, totalEx = 0, todayEx = 0, weekEx = 0;
+    var byCur = {}, unrated = {};
+    var scoped = scopedSales();
+    var seasonCount = allSeasons().length;
+    var scopeText = filters.season ? seasonLabel(filters.season) : ('全部 ' + seasonCount + ' 个赛季');
+    scoped.forEach(function (s) {
+      if (s.time >= todayStart) todayCount++;
+      if (s.price) {
+        var c = EX.normCurrency(s.price.currency);
+        byCur[c] = (byCur[c] || 0) + (Number(s.price.amount) || 0);
+      }
+      var ex = exOf(s);
+      if (ex != null) {
+        totalEx += ex;
+        if (s.time >= todayStart) todayEx += ex;
+        if (s.time >= weekStart) weekEx += ex;
+      } else if (s.price) {
+        var cc = EX.normCurrency(s.price.currency);
+        unrated[cc] = (unrated[cc] || 0) + (Number(s.price.amount) || 0);
+      }
+    });
+    var manualCount = scoped.filter(function (s) { return s.source === 'manual'; }).length;
+
+    var curHtml = Object.keys(byCur).sort(function (a, b) { return byCur[b] - byCur[a]; }).slice(0, 6).map(function (c) {
+      return '<span>' + esc(EX.currencyZh(c)) + ' <b>' + esc(fmtAmt(byCur[c])) + '</b></span>';
+    }).join('');
+
+    var unratedTxt = Object.keys(unrated).length
+      ? '未折算：' + Object.keys(unrated).map(function (c) { return fmtAmt(unrated[c]) + ' ' + EX.currencyZh(c); }).join('、')
+      : '';
+
+    $('cards').innerHTML = '' +
+      '<div class="card">' +
+        '<div class="k">成交笔数</div>' +
+        '<div class="v">' + scoped.length + '<small>笔</small></div>' +
+        '<div class="s">' + esc(scopeText) + ' · 今日 ' + todayCount + ' 笔 · 手动 ' + manualCount + ' 笔</div>' +
+      '</div>' +
+      '<div class="card gold">' +
+        '<div class="k">总收入（折合神圣石）</div>' +
+        '<div class="v">' + esc(fmtDivFromEx(totalEx)) + '<small>神圣石</small></div>' +
+        '<div class="s">≈ ' + esc(fmtEx(totalEx)) + ' ' + esc(baseLabel()) + ' · ' + esc(rateInfoText()) + '</div>' +
+        '<div class="cur-list">' + curHtml + '</div>' +
+        (unratedTxt ? '<div class="s">' + esc(unratedTxt) + '</div>' : '') +
+      '</div>' +
+      '<div class="card purple">' +
+        '<div class="k">今日收入</div>' +
+        '<div class="v">' + esc(fmtDivFromEx(todayEx)) + '<small>神圣石</small></div>' +
+        '<div class="s">今日成交 ' + todayCount + ' 笔 · ≈ ' + esc(fmtEx(todayEx)) + ' ' + esc(baseLabel()) + '</div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="k">近 7 天收入</div>' +
+        '<div class="v">' + esc(fmtDivFromEx(weekEx)) + '<small>神圣石</small></div>' +
+        '<div class="s">日均 ' + esc(fmtDivFromEx(weekEx / 7)) + ' 神圣石</div>' +
+      '</div>';
+  }
+
+  function renderChart() {
+    var days = 14;
+    var dayMs = 86400000;
+    var todayStart = dayStart(Date.now());
+    var arr = [];
+    for (var i = 0; i < days; i++) {
+      arr.push({ start: todayStart - (days - 1 - i) * dayMs, ex: 0, count: 0 });
+    }
+    scopedSales().forEach(function (s) {
+      if (!s.time) return;
+      var ex = exOf(s);
+      if (ex == null) return;
+      var ds = dayStart(s.time);
+      var idx = Math.round((todayStart - ds) / dayMs);
+      if (idx < 0 || idx >= days) return;
+      arr[days - 1 - idx].ex += ex;
+      arr[days - 1 - idx].count++;
+    });
+    var max = 0;
+    arr.forEach(function (a) { if (a.ex > max) max = a.ex; });
+    if (max <= 0) {
+      $('chart').innerHTML = '<div class="empty-chart">近 14 天还没有可折算的成交记录。</div>';
+      return;
+    }
+    var W = 560, H = 168, padL = 8, padR = 8, top = 16, base = 132;
+    var bw = (W - padL - padR) / days;
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="近14天收入">';
+    svg += '<line x1="' + padL + '" y1="' + base + '" x2="' + (W - padR) + '" y2="' + base + '" stroke="#2f2650" stroke-width="1"/>';
+    for (var d = 0; d < days; d++) {
+      var a = arr[d];
+      var h = Math.max(a.ex > 0 ? 3 : 0, (a.ex / max) * (base - top));
+      var x = padL + d * bw + 4;
+      var w = bw - 8;
+      var dt = new Date(a.start);
+      var label = pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
+      svg += '<rect x="' + x.toFixed(1) + '" y="' + (base - h).toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="2" fill="' + (d === days - 1 ? '#ffc440' : '#9d6ff5') + '" opacity="' + (a.ex > 0 ? '0.95' : '0.25') + '">';
+      svg += '<title>' + label + '：' + fmtDivFromEx(a.ex) + ' 神圣石（' + a.count + ' 笔）</title></rect>';
+      svg += '<text x="' + (x + w / 2).toFixed(1) + '" y="' + (H - 16) + '" text-anchor="middle" font-size="9" fill="#8f84ab">' + label + '</text>';
+    }
+    svg += '<text x="' + (W - padR) + '" y="12" text-anchor="end" font-size="10" fill="#a99cc9">峰值 ' + esc(fmtDivFromEx(max)) + ' 神圣石</text>';
+    svg += '</svg>';
+    $('chart').innerHTML = svg;
+  }
+
+  var CAT_COLLAPSED_N = 6;
+  var catExpanded = false;
+
+  function renderCatBars() {
+    var map = {};
+    scopedSales().forEach(function (s) {
+      var c = effCat(s);
+      if (!map[c]) map[c] = { count: 0, ex: 0 };
+      map[c].count++;
+      var ex = exOf(s);
+      if (ex != null) map[c].ex += ex;
+    });
+    var keys = Object.keys(map).sort(function (a, b) {
+      if (map[b].count !== map[a].count) return map[b].count - map[a].count;
+      return map[b].ex - map[a].ex;
+    });
+    if (!keys.length) {
+      $('catBars').innerHTML = '<div class="cat-empty">暂无数据</div>';
+      return;
+    }
+    var max = 0;
+    keys.forEach(function (k) { if (map[k].count > max) max = map[k].count; });
+    var total = keys.length;
+    var expanded = catExpanded && total > CAT_COLLAPSED_N;
+    var shown = expanded ? keys : keys.slice(0, CAT_COLLAPSED_N);
+    var hint = $('catHint');
+    if (hint) hint.textContent = '共 ' + total + ' 类 · 成交笔数 · 折合神圣石';
+    var rows = shown.map(function (k) {
+      var pct = Math.max(3, Math.round(map[k].count / max * 100));
+      return '<div class="cat-row' + (filters.cat === k ? ' on' : '') + '" data-cat="' + esc(k) + '" title="点击筛选「' + esc(k) + '」">' +
+        '<div class="name" title="' + esc(k) + '">' + esc(k) + '</div>' +
+        '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
+        '<div class="num"><b>' + map[k].count + '</b> 笔 · ' + esc(fmtDivFromEx(map[k].ex)) + ' 神圣石</div>' +
+      '</div>';
+    }).join('');
+    var more = '';
+    if (total > CAT_COLLAPSED_N) {
+      more = '<button type="button" class="cat-toggle" id="catToggle">' +
+        (expanded ? '收起 ▴' : '展开其余 ' + (total - CAT_COLLAPSED_N) + ' 类 ▾') +
+      '</button>';
+    }
+    $('catBars').innerHTML = '<div class="cat-list' + (expanded ? ' expanded' : '') + '">' + rows + '</div>' + more;
+    var tg = $('catToggle');
+    if (tg) tg.addEventListener('click', function () { catExpanded = !catExpanded; renderCatBars(); });
+    [].forEach.call($('catBars').querySelectorAll('.cat-row'), function (row) {
+      row.addEventListener('click', function () {
+        var k = row.getAttribute('data-cat');
+        filters.cat = (filters.cat === k) ? '' : k;
+        $('fcat').value = filters.cat;
+        renderCatBars();
+        renderTable();
+      });
+    });
+  }
+
+  function getFiltered() {
+    var q = filters.q.trim().toLowerCase();
+    var start = 0;
+    if (filters.range === 'today') start = dayStart(Date.now());
+    else if (filters.range === '7') start = dayStart(Date.now()) - 6 * 86400000;
+    else if (filters.range === '30') start = dayStart(Date.now()) - 29 * 86400000;
+
+    var list = scopedSales().filter(function (s) {
+      if (filters.cat && effCat(s) !== filters.cat) return false;
+      if (filters.cur && EX.normCurrency(s.price && s.price.currency) !== filters.cur) return false;
+      if (start && !(s.time >= start)) return false;
+      if (filters.fmod && !affOf(s).counts[filters.fmod]) return false;
+      if (q) {
+        var hay = [s.name, s.typeLine, s.baseType, s.buyer, s.note, s.rarity, effCat(s), s.season].concat(allModsText(s), allModsZhText(s)).join('\n').toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+    function cmpPrice(a, b, dir) {
+      var ea = exOf(a), eb = exOf(b);
+      var ha = ea == null || !isFinite(ea), hb = eb == null || !isFinite(eb);
+      if (!ha && !hb && ea !== eb) return dir * (ea - eb);
+      if (ha && !hb) return 1;
+      if (!ha && hb) return -1;
+      return (b.time || 0) - (a.time || 0);
+    }
+    list.sort(function (a, b) {
+      if (filters.sort === 'time_asc') return (a.time || 0) - (b.time || 0);
+      if (filters.sort === 'price_desc') return cmpPrice(a, b, -1);
+      if (filters.sort === 'price_asc') return cmpPrice(a, b, 1);
+      if (filters.sort === 'ilvl_desc') return (b.ilvl != null ? b.ilvl : -1) - (a.ilvl != null ? a.ilvl : -1) || (b.time || 0) - (a.time || 0);
+      if (filters.sort === 'ilvl_asc') return (a.ilvl != null ? a.ilvl : 999) - (b.ilvl != null ? b.ilvl : 999) || (b.time || 0) - (a.time || 0);
+      return (b.time || 0) - (a.time || 0);
+    });
+    return list;
+  }
+
+
+  /* ---------- 首页列表「核心属性」：按装备类型提炼最有用的数值 ---------- */
+
+  function coreFmt(n) {
+    if (n == null || !isFinite(n)) return '';
+    var r = Math.round(n * 10) / 10;
+    return (Math.abs(r - Math.round(r)) < 0.05) ? String(Math.round(r)) : r.toFixed(1);
+  }
+
+  function corePropMap(s) {
+    var map = {};
+    var arr = Array.isArray(s.props) ? s.props : [];
+    arr.forEach(function (p) {
+      p = EX.cleanMarkup(String(p || '')).trim();
+      var i = p.indexOf(':');
+      if (i <= 0) return;
+      var k = p.slice(0, i).trim(), v = p.slice(i + 1).trim();
+      if (k && v) map[k] = v;
+    });
+    return map;
+  }
+
+  function coreRanges(str) {
+    var out = [], re = /(\d+(?:\.\d+)?)\s*[-–—~～]\s*(\d+(?:\.\d+)?)/g, m;
+    while ((m = re.exec(String(str || '')))) out.push([parseFloat(m[1]), parseFloat(m[2])]);
+    return out;
+  }
+
+  function coreWeaponStat(s, pm) {
+    var labels = [];
+    var keys = Object.keys(pm).filter(function (k) { return /(?: Damage|伤害)$/.test(k) && coreRanges(pm[k]).length; });
+    var avg = 0, sumMin = 0, sumMax = 0, physTxt = '', eleTxt = '', physSum = null, eleSum = null;
+    keys.forEach(function (k) {
+      var rs = coreRanges(pm[k]);
+      var mn = 0, mx = 0;
+      rs.forEach(function (r) { mn += r[0]; mx += r[1]; avg += (r[0] + r[1]) / 2; });
+      sumMin += mn; sumMax += mx;
+      if (/^Physical/i.test(k) || /^物理.*伤害$/.test(k)) { physTxt = mn + '-' + mx; physSum = [mn, mx]; }
+      else if (/^Elemental/i.test(k) || /^元素.*伤害$/.test(k)) { eleTxt = mn + '-' + mx; eleSum = [mn, mx]; }
+      else labels.push(k.replace(/ Damage$/, '').replace(/\s*伤害$/, '') + ' ' + mn + '-' + mx);
+    });
+    var aps = parseFloat(pm['Attacks per Second'] || pm['每秒攻击次数'] || '');
+    var crit = parseFloat(pm['Critical Hit Chance'] || pm['Critical Strike Chance'] || pm['暴击率'] || pm['暴击几率'] || '');
+    var baseTitle = [];
+    if (physTxt) baseTitle.push('物理伤害 ' + physTxt);
+    if (eleTxt) baseTitle.push('元素伤害 ' + eleTxt);
+    labels.forEach(function (x) { baseTitle.push(x); });
+    if (isFinite(aps)) baseTitle.push('每秒攻击次数 ' + aps.toFixed(2));
+    if (isFinite(crit)) baseTitle.push('暴击率 ' + crit.toFixed(2) + '%');
+
+    if (avg > 0) {
+      var main, sub = [];
+      if (isFinite(aps) && aps > 0) {
+        var dps = avg * aps;
+        main = { k: 'DPS', v: String(Math.round(dps)), cls: 'c-dmg' };
+        baseTitle.unshift('总伤害每秒 ' + Math.round(dps));
+      } else {
+        main = { k: '均伤', v: coreFmt(avg), cls: 'c-dmg' };
+      }
+      var rangeTxt = coreFmt(sumMin) + '-' + coreFmt(sumMax);
+      if (physTxt && eleTxt) sub.push({ k: '伤', v: rangeTxt, cls: 'c-dmg' });
+      else sub.push({ k: '伤', v: rangeTxt, cls: 'c-dmg' });
+      if (isFinite(aps)) sub.push({ k: '速', v: aps.toFixed(2), cls: 'c-ev' });
+      if (isFinite(crit)) sub.push({ k: '暴', v: crit.toFixed(1) + '%', cls: 'c-crit' });
+      return { main: main, sub: sub, title: baseTitle.join(' · ') };
+    }
+
+    /* 法杖 / 权杖等法系武器：接口不返回面板伤害，改提炼法术词缀 */
+    var incSpell = 0, moreSpell = 0, castSpeed = 0, spellLvl = 0, extra = [];
+    var CN_ELEM = { '冰霜': 'Cold', '火焰': 'Fire', '闪电': 'Lightning', '混沌': 'Chaos' };
+    affOf(s).affixes.forEach(function (a) {
+      var t = a.text || '', m;
+      if (hasCJK(t)) {
+        if ((m = t.match(/(?:所有\s*)?[\u4e00-\u9fff]{0,4}技能等级\s*\+?\s*(\d+)/)) || (m = t.match(/\+\s*(\d+)\s*(?:点)?\s*(?:所有\s*)?[\u4e00-\u9fff]{0,4}技能等级/))) spellLvl += parseInt(m[1], 10);
+        if ((m = t.match(/法术伤害提高\s*(\d+(?:\.\d+)?)%/))) incSpell += parseFloat(m[1]);
+        if ((m = t.match(/法术伤害总增\s*(\d+(?:\.\d+)?)%/))) moreSpell += parseFloat(m[1]);
+        if ((m = t.match(/施法速度提高\s*(\d+(?:\.\d+)?)%/))) castSpeed += parseFloat(m[1]);
+        if ((m = t.match(/获得\s*(\d+(?:\.\d+)?)%[^，。;；]{0,18}?额外\s*(冰霜|火焰|闪电|混沌)伤害/))) {
+          extra.push({ elem: CN_ELEM[m[2]], v: parseFloat(m[1]) });
+        }
+        return;
+      }
+      if ((m = t.match(/^\+(\d+) to Level of all (?:[A-Za-z]+ )*Spell(?: [A-Za-z]+)* Skills$/))) spellLvl += parseInt(m[1], 10);
+      if ((m = t.match(/^(\d+(?:\.\d+)?)% increased Spell Damage$/))) incSpell += parseFloat(m[1]);
+      if ((m = t.match(/^(\d+(?:\.\d+)?)% more Spell Damage$/))) moreSpell += parseFloat(m[1]);
+      if ((m = t.match(/^(\d+(?:\.\d+)?)% increased Cast Speed$/))) castSpeed += parseFloat(m[1]);
+      if ((m = t.match(/^Gain (\d+(?:\.\d+)?)% of (?:Elemental Damage|Damage) as Extra (Cold|Fire|Lightning|Chaos) Damage$/))) {
+        extra.push({ elem: m[2], v: parseFloat(m[1]) });
+      }
+    });
+    var parts = [];
+    if (moreSpell || incSpell) parts.push((moreSpell ? '总增 ' + coreFmt(moreSpell) + '%' : '') + (incSpell ? (moreSpell ? ' ' : '') + '提高 ' + coreFmt(incSpell) + '%' : ''));
+    if (spellLvl) parts.push('法术技能等级 +' + spellLvl);
+    if (castSpeed) parts.push('施法速度提高 ' + coreFmt(castSpeed) + '%');
+    extra.forEach(function (e) { parts.push('额外' + ({ Cold: '冰霜', Fire: '火焰', Lightning: '闪电', Chaos: '混沌' })[e.elem] + '伤害 ' + coreFmt(e.v) + '%'); });
+    if (!parts.length) return { none: true };
+    var mainSp = (moreSpell || incSpell)
+      ? { k: '法伤', v: (moreSpell ? '总增' + coreFmt(moreSpell) + '%' : '') + (incSpell ? (moreSpell ? ' / ' : '') + '+' + coreFmt(incSpell) + '%' : ''), cls: 'c-spell' }
+      : (spellLvl ? { k: '法技', v: '+' + spellLvl, cls: 'c-spell' } : { k: '施速', v: '+' + coreFmt(castSpeed) + '%', cls: 'c-spell' });
+    var subSp = [];
+    if (mainSp.k !== '法技' && spellLvl) subSp.push({ k: '技能', v: '+' + spellLvl, cls: 'c-skill' });
+    if (mainSp.k !== '施速' && castSpeed) subSp.push({ k: '施速', v: '+' + coreFmt(castSpeed) + '%', cls: 'c-spell' });
+    var ex0 = extra[0];
+    if (ex0 && subSp.length < 2) subSp.push({ k: '额外' + ({ Cold: '冰', Fire: '火', Lightning: '电', Chaos: '混' })[ex0.elem], v: coreFmt(ex0.v) + '%', cls: 'c-ar' });
+    return { main: mainSp, sub: subSp, title: '法系武器：' + parts.join(' · ') };
+  }
+
+  function corePickProp(pm, re) {
+    var ks = Object.keys(pm);
+    for (var i = 0; i < ks.length; i++) if (re.test(ks[i])) return pm[ks[i]];
+    return '';
+  }
+
+  function coreArmourStat(s, pm) {
+    var defs = [
+      { re: /^(?:Energy Shield|能量护盾(?:上限)?)$/i, k: '护盾', cls: 'c-es' },
+      { re: /^(?:Armour|护甲)$/i, k: '护甲', cls: 'c-ar' },
+      { re: /^(?:Evasion Rating|Evasion|闪避值|闪避)$/i, k: '闪避', cls: 'c-ev' },
+      { re: /^(?:Ward|符文结界|结界)$/i, k: '结界', cls: 'c-spell' }
+    ];
+    var stats = [], title = [];
+    defs.forEach(function (d) {
+      var raw = corePickProp(pm, d.re);
+      if (!raw) return;
+      var m = String(raw).match(/\d+(?:\.\d+)?/);
+      if (!m) return;
+      stats.push({ k: d.k, v: coreFmt(parseFloat(m[0])), cls: d.cls });
+      title.push(d.k + ' ' + m[0]);
+    });
+    var blk = corePickProp(pm, /^(?:Block chance|格挡率|格挡)$/i);
+    if (blk) {
+      stats.push({ k: '格挡', v: String(blk).replace(/^\+\s*/, ''), cls: 'c-block' });
+      title.push('格挡率 ' + blk);
+    }
+    if (!stats.length) return { none: true };
+    var q = corePickProp(pm, /^(?:Quality|品质)$/i);
+    if (q) title.push('品质 ' + q);
+    return { main: stats[0], sub: stats.slice(1), title: title.join(' · ') };
+  }
+
+  function coreAccessoryStat(s) {
+    var flatBy = {}, flatTypes = 0, sumMin = 0, sumMax = 0, avg = 0;
+    var spirit = 0, life = 0, lifePct = 0, es = 0, mana = 0, attr = 0, skillLvl = 0;
+    var res = { fire: 0, cold: 0, lightning: 0, chaos: 0 };
+    var CN_FLAT = { '物理': 'Physical', '冰霜': 'Cold', '火焰': 'Fire', '闪电': 'Lightning', '混沌': 'Chaos' };
+    var CN_RES = { '火焰': 'fire', '冰霜': 'cold', '闪电': 'lightning', '混沌': 'chaos' };
+    affOf(s).affixes.forEach(function (a) {
+      var t = a.text || '', m;
+      if (hasCJK(t)) {
+        var cm;
+        if ((cm = t.match(/^(?:攻击)?附加\s*(\d+(?:\.\d+)?)\s*[-–—~～至]\s*(\d+(?:\.\d+)?)\s*(物理|冰霜|火焰|闪电|混沌)?\s*伤害/))) {
+          var cmn = parseFloat(cm[1]), cmx = parseFloat(cm[2]), cel = CN_FLAT[cm[3] || '物理'];
+          if (!flatBy[cel]) { flatBy[cel] = { mn: 0, mx: 0 }; flatTypes++; }
+          flatBy[cel].mn += cmn; flatBy[cel].mx += cmx;
+          sumMin += cmn; sumMax += cmx; avg += (cmn + cmx) / 2;
+        } else if ((cm = t.match(/\+\s*(\d+)\s*精魂/))) spirit += parseInt(cm[1], 10);
+        else if ((cm = t.match(/\+\s*(\d+)\s*生命上限/))) life += parseInt(cm[1], 10);
+        else if ((cm = t.match(/(?:生命上限提高|提高\s*)(\d+(?:\.\d+)?)%\s*(?:生命上限)?/)) && /生命/.test(t)) lifePct += parseFloat(cm[1]);
+        else if ((cm = t.match(/\+\s*(\d+)\s*能量护盾(?:上限)?/))) es += parseInt(cm[1], 10);
+        else if ((cm = t.match(/\+\s*(\d+)\s*魔力上限/))) mana += parseInt(cm[1], 10);
+        else if ((cm = t.match(/\+\s*(\d+)\s*(?:全属性|所有属性|全部属性)/))) attr += parseInt(cm[1], 10) * 3;
+        else if ((cm = t.match(/\+\s*(\d+)\s*(力量|敏捷|智慧)/))) attr += parseInt(cm[1], 10);
+        else if ((cm = t.match(/\+?\s*(\d+)\s*所有\s*[\u4e00-\u9fff]{0,4}技能等级/)) || (cm = t.match(/\+\s*(\d+)\s*[\u4e00-\u9fff]{0,4}技能等级/))) skillLvl += parseInt(cm[1], 10);
+        else if ((cm = t.match(/\+\s*(\d+)%\s*(?:所有\s*)?(?:元素\s*)?抗性/))) {
+          var rv = parseInt(cm[1], 10);
+          if (/元素|所有/.test(t)) { res.fire += rv; res.cold += rv; res.lightning += rv; } else { res.fire += rv; res.cold += rv; res.lightning += rv; res.chaos += rv; }
+        } else if ((cm = t.match(/\+\s*(\d+)%\s*(?:所有\s*)?(火焰|冰霜|闪电|混沌)抗性/))) {
+          res[CN_RES[cm[2]]] += parseInt(cm[1], 10);
+        } else if ((cm = t.match(/(火焰|冰霜|闪电|混沌)抗性\s*\+\s*(\d+)%/))) {
+          res[CN_RES[cm[1]]] += parseInt(cm[2], 10);
+        }
+        return;
+      }
+      if ((m = t.match(/^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) (Physical|Cold|Fire|Lightning|Chaos) [Dd]amage(?: to Attacks)?$/))) {
+        var mn = parseFloat(m[1]), mx = parseFloat(m[2]), el = m[3];
+        if (!flatBy[el]) { flatBy[el] = { mn: 0, mx: 0 }; flatTypes++; }
+        flatBy[el].mn += mn; flatBy[el].mx += mx;
+        sumMin += mn; sumMax += mx; avg += (mn + mx) / 2;
+      } else if ((m = t.match(/^\+(\d+) to Spirit$/))) spirit += parseInt(m[1], 10);
+      else if ((m = t.match(/^\+(\d+) to maximum Life$/))) life += parseInt(m[1], 10);
+      else if ((m = t.match(/^(\d+(?:\.\d+)?)% increased maximum Life$/))) lifePct += parseFloat(m[1]);
+      else if ((m = t.match(/^\+(\d+) to maximum Energy Shield$/))) es += parseInt(m[1], 10);
+      else if ((m = t.match(/^\+(\d+) to maximum Mana$/))) mana += parseInt(m[1], 10);
+      else if ((m = t.match(/^\+(\d+) to (Strength|Dexterity|Intelligence)$/))) attr += parseInt(m[1], 10);
+      else if ((m = t.match(/^\+(\d+) to all Attributes$/))) attr += parseInt(m[1], 10) * 3;
+      else if ((m = t.match(/^\+(\d+) to Level of all .+ Skills$/))) skillLvl += parseInt(m[1], 10);
+      else if ((m = t.match(/^\+(\d+)% to all Elemental Resistances$/))) { var v = parseInt(m[1], 10); res.fire += v; res.cold += v; res.lightning += v; }
+      else if ((m = t.match(/^\+(\d+)% to (Fire|Cold|Lightning|Chaos) Resistance$/))) {
+        var key = m[2].toLowerCase();
+        res[key] += parseInt(m[1], 10);
+      }
+    });
+    var stats = [];
+    var resTotal = res.fire + res.cold + res.lightning + res.chaos;
+    if (flatTypes) {
+      var flatTitle = '总点伤 ' + coreFmt(avg) + '（' + coreFmt(sumMin) + '-' + coreFmt(sumMax) + '）：' +
+        Object.keys(flatBy).map(function (el) {
+          return ({ Physical: '物理', Cold: '冰霜', Fire: '火焰', Lightning: '闪电', Chaos: '混沌' })[el] + ' ' + coreFmt(flatBy[el].mn) + '-' + coreFmt(flatBy[el].mx);
+        }).join(' · ');
+      stats.push({ k: '点伤', v: coreFmt(avg), cls: 'c-dmg', title: flatTitle });
+    }
+    if (spirit) stats.push({ k: '精魂', v: '+' + spirit, cls: 'c-spirit' });
+    if (life || lifePct) stats.push({ k: '生命', v: life ? '+' + life + (lifePct ? ' (+' + coreFmt(lifePct) + '%)' : '') : '+' + coreFmt(lifePct) + '%', cls: 'c-life' });
+    if (resTotal) stats.push({
+      k: '抗性', v: '+' + resTotal + '%', cls: 'c-res',
+      title: '火 ' + res.fire + '% · 冰 ' + res.cold + '% · 电 ' + res.lightning + '% · 混 ' + res.chaos + '%'
+    });
+    if (attr) stats.push({ k: '属性', v: '+' + attr, cls: 'c-attr' });
+    if (skillLvl) stats.push({ k: '技能', v: '+' + skillLvl, cls: 'c-skill' });
+    if (es) stats.push({ k: '护盾', v: '+' + es, cls: 'c-es' });
+    if (mana) stats.push({ k: '魔力', v: '+' + mana, cls: 'c-mana' });
+    if (!stats.length) return { none: true };
+    var main = stats[0];
+    var titleParts = [];
+    if (main.title) titleParts.push(main.title);
+    stats.slice(1).forEach(function (x) { titleParts.push((x.title || (x.k + ' ' + x.v))); });
+    return { main: main, sub: stats.slice(1, 3), title: titleParts.join(' · ') };
+  }
+
+  function coreStatHtml(s) {
+    var coarse = s.category || (EX.classifyItem ? EX.classifyItem(s.rawItem || s) : '');
+    var res = null;
+    if (coarse === '武器') res = coreWeaponStat(s, corePropMap(s));
+    else if (coarse === '防具') res = coreArmourStat(s, corePropMap(s));
+    else if (coarse === '首饰' || coarse === '珠宝') res = coreAccessoryStat(s);
+    if (!res || res.none || !res.main) return '<span class="core-none">—</span>';
+    var html = '<div class="core-stat" title="' + esc(res.title || '') + '">' +
+      '<div class="core-main ' + res.main.cls + '"><span class="ck">' + esc(res.main.k) + '</span><b>' + esc(res.main.v) + '</b></div>';
+    if (res.sub && res.sub.length) {
+      html += '<div class="core-sub">' + res.sub.map(function (x) {
+        return '<span class="' + x.cls + '" title="' + esc(x.title || '') + '">' + esc(x.k) + ' ' + esc(x.v) + '</span>';
+      }).join('<span class="dot">·</span>') + '</div>';
+    }
+    return html + '</div>';
+  }
+
+  function rowHtml(s) {
+    var icon = s.icon
+      ? '<img class="item-icon" src="' + esc(s.icon) + '" alt="">'
+      : '<span class="item-icon placeholder">◆</span>';
+    var sub = (s.name && s.typeLine && s.name !== s.typeLine) ? s.typeLine : (s.baseType || '');
+    var ex = exOf(s);
+    var af = affOf(s);
+    var mcHtml = '';
+    if (af.cats.length) {
+      var showCats = af.cats.slice(0, 3);
+      var restCats = af.cats.length - showCats.length;
+      mcHtml = '<div class="row-mcats">' + showCats.map(function (c) {
+        var m = EX.modCat(c.key);
+        return '<span class="mcat sm" style="' + mcatStyle(m.color) + '">' + esc(m.label) + '</span>';
+      }).join('') + (restCats > 0 ? '<span class="mcat-more">+' + restCats + '</span>' : '') + '</div>';
+    }
+    return '<tr data-id="' + esc(s.id) + '">' +
+      '<td class="time-cell' + (s.time ? '' : ' unknown') + '">' + (s.time ? esc(fmtTime(s.time)) : '未知时间') +
+        (seasonTagVisible ? '<div class="row-season">' + esc(seasonLabel(seasonOf(s))) + '</div>' : '') +
+      '</td>' +
+      '<td><div class="item-cell">' + icon + '<div>' +
+        '<div class="item-name">' + esc(s.name || s.typeLine) + '</div>' +
+        '<div class="item-type">' + esc(sub) + ' ' + (s.rarity ? '<span class="chip ' + rarityClass(s.rarity) + '">' + esc(s.rarity) + '</span>' : '') + '</div>' +
+        mcHtml +
+      '</div></div></td>' +
+      '<td><span class="chip">' + esc(effCat(s)) + '</span></td>' +
+      '<td class="core-cell">' + coreStatHtml(s) + '</td>' +
+      '<td><div class="price-cell">' + esc(EX.fmtPrice(s.price)) + '</div>' + (ex != null ? '<div class="price-cell ex">≈ ' + esc(fmtDivFromEx(ex)) + ' 神圣石</div>' : '') + '</td>' +
+      '<td><span class="chip src' + (s.source === 'manual' ? ' manual' : '') + '">' + (s.source === 'manual' ? '手动' : '自动') + '</span></td>' +
+      '<td><button class="row-btn" data-open="' + esc(s.id) + '">详情</button></td>' +
+    '</tr>';
+  }
+
+  function renderTable() {
+    var list = getFiltered();
+    var scopedTotal = scopedSales().length;
+    seasonTagVisible = !filters.season && allSeasons().length > 1;
+    $('rowCount').textContent = '显示 ' + list.length + ' / 共 ' + scopedTotal + ' 条' + (filters.season ? ' · ' + seasonLabel(filters.season) : '');
+    [].forEach.call(document.querySelectorAll('#salesTable th.sortable'), function (th) {
+      var k = th.getAttribute('data-sortkey');
+      var ind = th.querySelector('.sort-ind');
+      var active = filters.sort === k + '_desc' || filters.sort === k + '_asc';
+      th.classList.toggle('sorted', active);
+      if (ind) ind.textContent = active ? (filters.sort.slice(-4) === 'desc' ? '↓' : '↑') : '';
+    });
+    $('tbody').innerHTML = list.map(rowHtml).join('');
+    var emptyEl = $('empty');
+    if (!list.length) {
+      emptyEl.classList.remove('hidden');
+      if (state.sales.length > 0) {
+        emptyEl.innerHTML = '<p>没有符合当前筛选条件的记录。</p><p class="small">试着清空搜索或把筛选调回「全部」。</p>';
+      }
+    } else {
+      emptyEl.classList.add('hidden');
+    }
+  }
+
+  /* ================= 详情 / 编辑 ================= */
+
+  function findSale(id) {
+    for (var i = 0; i < state.sales.length; i++) if (state.sales[i].id === id) return state.sales[i];
+    return null;
+  }
+
+  /* ---------- 详情里的词缀（带前后缀 / 等阶 / 标签 / 词条分类） ---------- */
+
+  /* 把词缀数值包成高亮胶囊，便于快速扫读 */
+  function hlPills(text) {
+    var s = String(text == null ? '' : text);
+    var re = /[+-]?\d+(?:\.\d+)?%?/g;
+    var out = '', last = 0, m;
+    while ((m = re.exec(s))) {
+      out += esc(s.slice(last, m.index)) + '<span class="anum">' + esc(m[0]) + '</span>';
+      last = m.index + m[0].length;
+    }
+    return out + esc(s.slice(last));
+  }
+
+  var POS_STYLE = {
+    'pos-pre': ['前缀', '#ffb454'],
+    'pos-suf': ['后缀', '#7bc8ff'],
+    'pos-imp': ['固有词缀', '#c9a6ff'],
+    'pos-rune': ['符文词缀', '#ff9b4d'],
+    'pos-ench': ['附魔词缀', '#6fdc9a'],
+    'pos-desec': ['亵渎词缀', '#ff7b7b'],
+    'pos-frac': ['分裂词缀', '#ffc440'],
+    'pos-craft': ['工艺词缀', '#7fe0c3'],
+    'pos-unk': ['普通词缀', '#9a90b5']
+  };
+
+  function affixCardHtml(a) {
+    var cls = a.cls || 'pos-unk';
+    var firstCat = (a.cats && a.cats.length) ? EX.modCat(a.cats[0]) : null;
+    var ac = firstCat ? firstCat.color : (POS_STYLE[cls] ? POS_STYLE[cls][1] : '#8b5cf6');
+    var tierCls = a.tier != null ? (' t' + Math.min(4, Math.max(1, Math.round(a.tier)))) : '';
+    var cats = (a.cats || []).map(function (k) { return mcatChip(k, 'sm'); }).join('');
+    var tags = (a.tags || []).map(function (t) { return '<span class="atag">' + esc(EX.tagZh(t)) + '</span>'; }).join('');
+    return '<div class="acard" style="--ac:' + ac + '">' +
+      '<div class="acard-top">' +
+        '<span class="pbadge ' + esc(cls) + '" title="' + esc(a.posLabel || '词缀') + '">' + esc(a.badge || '词') + '</span>' +
+        '<span class="acard-pos">' + esc(a.posLabel || '词缀') + '</span>' +
+        (a.tier != null ? '<span class="atier' + tierCls + '" title="词缀等阶">T' + esc(a.tier) + '</span>' : '') +
+        (a.name ? '<span class="aname">' + esc(a.name) + '</span>' : '') +
+      '</div>' +
+      '<div class="atext" title="' + esc(a.text || '') + '">' + hlPills(a.zh || a.text) + '</div>' +
+      ((cats || tags) ? '<div class="ameta">' + cats + tags + '</div>' : '') +
+    '</div>';
+  }
+
+  function affixSummaryHtml(aff) {
+    var counts = {};
+    aff.forEach(function (a) { var k = a.cls || 'pos-unk'; counts[k] = (counts[k] || 0) + 1; });
+    var order = Object.keys(POS_STYLE);
+    var keys = order.filter(function (k) { return counts[k]; });
+    Object.keys(counts).forEach(function (k) { if (keys.indexOf(k) === -1) keys.push(k); });
+    var total = aff.length;
+    var bar = keys.map(function (k) {
+      var meta = POS_STYLE[k] || [k, '#9a90b5'];
+      return '<i style="width:' + (counts[k] / total * 100).toFixed(2) + '%;background:' + meta[1] + '" title="' + esc(meta[0]) + ' ×' + counts[k] + '"></i>';
+    }).join('');
+    var leg = keys.map(function (k) {
+      var meta = POS_STYLE[k] || [k, '#9a90b5'];
+      return '<span class="aleg"><i style="background:' + meta[1] + '"></i>' + esc(meta[0]) + ' <b>' + counts[k] + '</b></span>';
+    }).join('');
+    return '<div class="affix-sum"><div class="affix-bar">' + bar + '</div><div class="affix-leg">' + leg + '</div></div>';
+  }
+
+  function modsDetailHtml(s) {
+    var aff = affOf(s).affixes;
+    if (!aff.length) return '';
+    var groups = {};
+    aff.forEach(function (a) { (groups[a.kind] = groups[a.kind] || []).push(a); });
+    var keys = EX.KIND_ORDER.filter(function (k) { return groups[k] && groups[k].length; });
+    Object.keys(groups).forEach(function (k) { if (keys.indexOf(k) === -1) keys.push(k); });
+    var kindColor = { explicit: '#a878ff', implicit: '#6fb8ff', rune: '#ff9b4d', enchant: '#6fdc9a', desecrated: '#ff7b7b', fractured: '#ffc440', crafted: '#7fe0c3' };
+    return affixSummaryHtml(aff) + keys.map(function (k) {
+      var arr = groups[k];
+      var label = arr[0].kindLabel || k;
+      return '<div class="mods-block v2"><div class="mods-title">' +
+        '<i class="kind-dot" style="background:' + (kindColor[k] || '#c9a6ff') + '"></i>' + esc(label) +
+        '<span class="mcount">' + arr.length + ' 条</span></div>' +
+        '<div class="affix-cards">' + arr.map(affixCardHtml).join('') + '</div></div>';
+    }).join('');
+  }
+
+  /* ---------- 词条视图 ---------- */
+
+  function buildModMap(list) {
+    var map = {};
+    list.forEach(function (s) {
+      var af = affOf(s);
+      if (!af.affixes.length) return;
+      var byCat = {};
+      af.affixes.forEach(function (a) {
+        (a.cats || []).forEach(function (k) {
+          if (!byCat[k]) byCat[k] = [];
+          byCat[k].push(a);
+        });
+      });
+      Object.keys(byCat).forEach(function (k) {
+        if (!map[k]) map[k] = { key: k, items: [], lineCount: 0, totalEx: 0, priced: 0, avgEx: null };
+        map[k].items.push({ s: s, lines: byCat[k] });
+        map[k].lineCount += byCat[k].length;
+      });
+    });
+    Object.keys(map).forEach(function (k) {
+      var g = map[k];
+      g.items.forEach(function (it) {
+        var ex = exOf(it.s);
+        if (ex != null) { g.totalEx += ex; g.priced++; }
+      });
+      g.avgEx = g.priced ? g.totalEx / g.priced : null;
+      g.items.sort(function (a, b) {
+        var ea = exOf(a.s), eb = exOf(b.s);
+        if (ea == null && eb == null) return (b.s.time || 0) - (a.s.time || 0);
+        if (ea == null) return 1;
+        if (eb == null) return -1;
+        if (eb !== ea) return eb - ea;
+        return (b.s.time || 0) - (a.s.time || 0);
+      });
+    });
+    return map;
+  }
+
+  function modRowHtml(it) {
+    var s = it.s;
+    var ex = exOf(s);
+    var icon = s.icon
+      ? '<img class="item-icon" src="' + esc(s.icon) + '" alt="">'
+      : '<span class="item-icon placeholder">◆</span>';
+    var lines = it.lines.slice(0, 4).map(function (a) {
+      return '<div class="mline">' +
+        '<span class="pbadge ' + esc(a.cls || 'pos-unk') + '" title="' + esc(a.posLabel || '词缀') + '">' + esc(a.badge || '词') + '</span>' +
+        (a.tier != null ? '<span class="atier" title="词缀等阶">T' + esc(a.tier) + '</span>' : '') +
+        '<span class="mtext" title="' + esc(a.text || '') + '">' + hlNums(a.zh || a.text) + '</span>' +
+      '</div>';
+    }).join('') + (it.lines.length > 4 ? '<div class="mmore">另有 ' + (it.lines.length - 4) + ' 条同类词条，点开看全部</div>' : '');
+    var sub = (s.name && s.typeLine && s.name !== s.typeLine) ? s.typeLine : (s.baseType || '');
+    return '<div class="mrow" data-id="' + esc(s.id) + '">' +
+      icon +
+      '<div class="minfo">' +
+        '<div class="mname">' + esc(s.name || s.typeLine) +
+          (s.rarity ? ' <span class="chip ' + rarityClass(s.rarity) + '">' + esc(s.rarity) + '</span>' : '') +
+        '</div>' +
+        '<div class="mbase">' + esc(sub) + (s.ilvl != null ? ' · 物等 ' + esc(s.ilvl) : '') + ' · ' + esc(effCat(s)) + '</div>' +
+        '<div class="mtime-inline">' + (s.time ? esc(fmtTime(s.time)) : '未知时间') + '</div>' +
+      '</div>' +
+      '<div class="mlines">' + lines + '</div>' +
+      '<div class="mprice"><div class="price-cell">' + esc(EX.fmtPrice(s.price)) + '</div>' +
+        (ex != null ? '<div class="price-cell ex">≈ ' + esc(fmtDivFromEx(ex)) + ' 神圣石</div>' : '') + '</div>' +
+    '</div>';
+  }
+
+  function renderModsView() {
+    var panel = $('modsPanel');
+    if (!panel) return;
+    var scoped = scopedSales();
+    var allMap = buildModMap(scoped);
+    var keys = Object.keys(allMap).sort(function (a, b) {
+      if (allMap[b].items.length !== allMap[a].items.length) return allMap[b].items.length - allMap[a].items.length;
+      return allMap[b].lineCount - allMap[a].lineCount;
+    });
+    if (filters.modCat && !allMap[filters.modCat]) filters.modCat = '';
+
+    var totalWithMods = 0, totalLines = 0;
+    scoped.forEach(function (s) {
+      var n = affOf(s).affixes.length;
+      if (n) { totalWithMods++; totalLines += n; }
+    });
+
+    var chipHtml = '<button class="mchip' + (!filters.modCat ? ' active' : '') + '" data-modcat="">全部词条 <b>' + totalWithMods + '</b></button>';
+    keys.forEach(function (k) {
+      var m = EX.modCat(k);
+      var on = filters.modCat === k;
+      chipHtml += '<button class="mchip' + (on ? ' active' : '') + '" data-modcat="' + esc(k) + '"' +
+        (on ? ' style="border-color:' + m.color + ';color:' + m.color + ';background:' + m.color + '22"' : '') + '>' +
+        '<i class="mdot" style="background:' + m.color + '"></i>' + esc(m.label) + ' <b>' + allMap[k].items.length + '</b>' +
+      '</button>';
+    });
+    $('modChips').innerHTML = chipHtml;
+
+    var mq = (filters.mq || '').trim().toLowerCase();
+    var curSales = scoped.filter(function (s) {
+      if (!mq) return true;
+      var hay = [s.name, s.typeLine, s.baseType, s.buyer, s.note].concat(allModsText(s)).join('\n').toLowerCase();
+      return hay.indexOf(mq) !== -1;
+    });
+    var curMap = mq ? buildModMap(curSales) : allMap;
+    var showKeys = filters.modCat ? (curMap[filters.modCat] ? [filters.modCat] : []) : Object.keys(curMap).sort(function (a, b) {
+      if (curMap[b].items.length !== curMap[a].items.length) return curMap[b].items.length - curMap[a].items.length;
+      return curMap[b].lineCount - curMap[a].lineCount;
+    });
+
+    var selG = filters.modCat ? curMap[filters.modCat] : null;
+    var statsHtml = '<span>共 <b>' + totalWithMods + '</b> 笔带词缀成交 · 解析词缀 <b>' + totalLines + '</b> 条 · 覆盖 <b>' + keys.length + '</b> 类词条</span>';
+    if (selG) {
+      statsHtml += '<span>当前：<b style="color:' + EX.modCat(filters.modCat).color + '">' + esc(EX.modCat(filters.modCat).label) + '</b> ' +
+        selG.items.length + ' 件 · 词条 ' + selG.lineCount + ' 条' +
+        (selG.avgEx != null ? ' · 均价 <b>' + esc(fmtDivFromEx(selG.avgEx)) + '</b> 神圣石 · 合计 <b>' + esc(fmtDivFromEx(selG.totalEx)) + '</b> 神圣石' : '') +
+      '</span>';
+    }
+    $('modStats').innerHTML = statsHtml;
+
+    if (!totalWithMods) {
+      $('modSections').innerHTML = '';
+      $('modsEmpty').classList.remove('hidden');
+      $('modsEmpty').innerHTML = '<p>还没有可解析的词缀。</p><p class="small">装备类成交会自动解析词缀；通货、宝石、碑牌等没有词缀的物品不会出现在词条视图。</p>';
+      return;
+    }
+    if (!showKeys.length) {
+      $('modSections').innerHTML = '';
+      $('modsEmpty').classList.remove('hidden');
+      $('modsEmpty').innerHTML = '<p>当前搜索下没有匹配的词条。</p><p class="small">试着清空搜索框。</p>';
+      return;
+    }
+    $('modsEmpty').classList.add('hidden');
+
+    var LIMIT = 6;
+    var sections = showKeys.map(function (k) {
+      var g = curMap[k];
+      var m = EX.modCat(k);
+      var expanded = !!expandedCats[k] || !!filters.modCat || !!mq;
+      var shown = expanded ? g.items : g.items.slice(0, LIMIT);
+      var more = g.items.length - shown.length;
+      var stat = g.items.length + ' 件 · 词条 ' + g.lineCount + ' 条' +
+        (g.avgEx != null ? ' · 均价 ' + fmtDivFromEx(g.avgEx) + ' 神圣石 · 合计 ' + fmtDivFromEx(g.totalEx) + ' 神圣石' : '');
+      var btn = '';
+      if (!filters.modCat && !mq) {
+        if (more > 0) btn = '<button class="more-btn" data-expand-cat="' + esc(k) + '">展开全部 ' + g.items.length + ' 件 ↓</button>';
+        else if (expandedCats[k] && g.items.length > LIMIT) btn = '<button class="more-btn" data-expand-cat="' + esc(k) + '">收起 ↑</button>';
+      }
+      return '<div class="msection" data-cat="' + esc(k) + '">' +
+        '<div class="msection-head">' +
+          '<span class="mcat lg" style="' + mcatStyle(m.color) + '">' + esc(m.label) + '</span>' +
+          '<span class="mss">' + esc(stat) + '</span>' + btn +
+        '</div>' +
+        '<div class="mlist">' + shown.map(modRowHtml).join('') + '</div>' +
+      '</div>';
+    });
+    $('modSections').innerHTML = sections.join('');
+  }
+
+  function setView(view, skipRender) {
+    filters.view = view === 'mods' ? 'mods' : 'list';
+    var isMods = filters.view === 'mods';
+    $('listPanel').classList.toggle('hidden', isMods);
+    $('modsPanel').classList.toggle('hidden', !isMods);
+    [].forEach.call(document.querySelectorAll('#viewTabs .vtab'), function (b) {
+      b.classList.toggle('active', b.getAttribute('data-view') === filters.view);
+    });
+    if (isMods && !skipRender) renderModsView();
+  }
+
+  function socketsLabel(s) {
+    var raw = s.sockets ? EX.cleanMarkup(String(s.sockets)).trim() : '';
+    if (!raw) return '';
+    var map = { rune: '符文孔', gem: '宝石孔', soulcore: '灵魂核心孔', soul: '灵魂核心孔' };
+    if (/^[a-z]+(?:[\s,，、]+[a-z]+)*$/i.test(raw)) {
+      var cnt = {};
+      raw.split(/[\s,，、]+/).forEach(function (t) { if (t) cnt[t.toLowerCase()] = (cnt[t.toLowerCase()] || 0) + 1; });
+      var parts = Object.keys(cnt).map(function (t) { return (map[t] || t) + ' ×' + cnt[t]; });
+      if (parts.length) return parts.join('、');
+    }
+    return raw;
+  }
+
+  /* 国服物品属性本来就是中文，只需补上配色 */
+  var STAT_INFO_CN = {
+    '护甲': '#e0a458', '闪避值': '#6fd08c', '闪避': '#6fd08c', '能量护盾': '#6fb8ff', '符文结界': '#c9a6ff', '结界': '#c9a6ff',
+    '格挡率': '#ffd166', '格挡': '#ffd166', '物理伤害': '#ff9b7b', '元素伤害': '#ffb454', '火焰伤害': '#ff9b7b',
+    '冰霜伤害': '#8fd3ff', '闪电伤害': '#ffe066', '混沌伤害': '#b78cff', '暴击率': '#ff6b6b', '暴击几率': '#ff6b6b',
+    '命中值': '#ffd166', '每秒攻击次数': '#7fe0c3', '装填时间': '#7fe0c3', '武器距离': '#7fe0c3', '品质': '#a878ff',
+    '精魂': '#7bc8ff', '堆叠数量': '#a878ff', '物品稀有度': '#f0d264', '物品数量': '#f0d264', '区域等级': '#a878ff',
+    '限用次数': '#a878ff', '需求等级': '#9ab0d8', '等级': '#9ab0d8'
+  };
+
+  /* 基础属性的中文副标题与配色：[中文, 颜色] */
+  var STAT_INFO = {
+    'Armour': ['护甲', '#e0a458'],
+    'Evasion Rating': ['闪避值', '#6fd08c'],
+    'Energy Shield': ['能量护盾', '#6fb8ff'],
+    'Ward': ['结界', '#c9a6ff'],
+    'Block chance': ['格挡率', '#ffd166'],
+    'Physical Damage': ['物理伤害', '#ff9b7b'],
+    'Elemental Damage': ['元素伤害', '#ffb454'],
+    'Chaos Damage': ['混沌伤害', '#b78cff'],
+    'Critical Hit Chance': ['暴击率', '#ff6b6b'],
+    'Critical Strike Chance': ['暴击率', '#ff6b6b'],
+    'Attacks per Second': ['每秒攻击次数', '#7fe0c3'],
+    'Reload Time': ['装填时间', '#7fe0c3'],
+    'Quality': ['品质', '#a878ff'],
+    'Spirit': ['精魂', '#7bc8ff'],
+    'Stack Size': ['堆叠数量', '#a878ff'],
+    'Item Quantity': ['物品数量', '#f0d264'],
+    'Item Rarity': ['物品稀有度', '#f0d264'],
+    'Area Level': ['区域等级', '#a878ff'],
+    'Limited to': ['限用次数', '#a878ff'],
+    'Number of Trials': ['试炼次数', '#a878ff'],
+    'Requires Level': ['需求等级', '#9ab0d8'],
+    'Level': ['等级', '#9ab0d8']
+  };
+
+  function detailStatsHtml(arr) {
+    if (!Array.isArray(arr) || !arr.length) return '';
+    var tiles = [];
+    arr.forEach(function (p) {
+      p = EX.cleanMarkup ? EX.cleanMarkup(String(p || '')) : String(p || '');
+      p = p.trim();
+      if (!p) return;
+      var i = p.indexOf(':');
+      if (i === -1) return; // 纯类别行（Quarterstaff / Ring 等），标题与标签里已有
+      var label = p.slice(0, i).trim();
+      var value = p.slice(i + 1).trim();
+      if (!label || !value) return;
+      var info = STAT_INFO[label];
+      var tag = info ? info[0] : '';
+      var color = info ? info[1] : (STAT_INFO_CN[label] || '#c9b8ff');
+      var extra = '';
+      if (label === 'Quality' || label === '品质') {
+        var n = parseFloat(value.replace(/[^\d.\-]/g, ''));
+        if (isFinite(n)) {
+          var w = Math.max(0, Math.min(100, n));
+          extra = '<div class="st-bar"><i style="width:' + w + '%"></i></div>';
+        }
+      }
+      tiles.push(
+        '<div class="stat-tile' + ((label === 'Quality' || label === '品质') ? ' st-qua' : '') + '" style="--st:' + color + '">' +
+          '<div class="st-k"><span>' + esc(label) + '</span>' + (tag ? '<span class="st-tag">' + esc(tag) + '</span>' : '') + '</div>' +
+          '<div class="st-v" title="' + esc(value) + '">' + hlNums(value) + '</div>' +
+          extra +
+        '</div>'
+      );
+    });
+    if (!tiles.length) return '';
+    return '<h4>基础属性</h4><div class="stat-grid">' + tiles.join('') + '</div>';
+  }
+
+  function detailPropsHtml(title, arr) {
+    if (!Array.isArray(arr) || !arr.length) return '';
+    return '<h4>' + esc(title) + '</h4><div class="props-list">' +
+      arr.map(function (x) { return '<span class="prop">' + esc(x) + '</span>'; }).join('') + '</div>';
+  }
+
+  function detailSocketedHtml(s) {
+    var arr = Array.isArray(s.socketed) && s.socketed.length ? s.socketed : (s.rawItem ? EX.extractSocketed(s.rawItem) : []);
+    if (!arr.length) return '';
+    var chips = arr.map(function (it) {
+      var isGem = it.kind === 'gem';
+      return '<span class="sock-chip' + (isGem ? ' gem' : '') + '">' +
+        (it.icon ? '<img class="sock-chip-icon" src="' + esc(it.icon) + '" alt="">' : '<span class="sock-chip-ph">' + (isGem ? '技' : '符') + '</span>') +
+        '<span class="sock-chip-name">' + esc(it.name || it.baseType || '未知') + '</span>' +
+        (it.rarity ? ' <span class="chip ' + rarityClass(it.rarity) + '">' + esc(it.rarity) + '</span>' : '') +
+      '</span>';
+    }).join('');
+    var details = arr.map(function (it) {
+      var body = '';
+      if (it.props && it.props.length) {
+        body += '<div class="props-list">' + it.props.map(function (p) { return '<span class="prop">' + esc(p) + '</span>'; }).join('') + '</div>';
+      }
+      if (it.lines && it.lines.length) {
+        body += '<div class="affix-list">' + it.lines.map(function (l) {
+          return '<div class="arow">' +
+            '<span class="pbadge ' + (it.kind === 'gem' ? 'pos-spell' : 'pos-rune') + '">' + (it.kind === 'gem' ? '技' : '符') + '</span>' +
+            '<div class="abody"><div class="atext" title="' + esc(l) + '">' + hlNums(modLineZh(l)) + '</div></div>' +
+          '</div>';
+        }).join('') + '</div>';
+      }
+      if (it.stats && it.stats.length) {
+        body += '<div class="sock-stats">' + it.stats.map(function (st) {
+          return '<div class="sock-stat" title="' + esc(st) + '">' + hlNums(modLineZh(st)) + '</div>';
+        }).join('') + '</div>';
+      }
+      if (it.descr) body += '<div class="small sock-descr">' + esc(it.descr) + '</div>';
+      return '<div class="sock-item">' +
+        (it.icon ? '<img class="sock-icon" src="' + esc(it.icon) + '" alt="">' : '') +
+        '<div class="sock-body">' +
+          '<div class="sock-name">' + esc(it.name || it.baseType || '未知') +
+            (it.rarity ? ' <span class="chip ' + rarityClass(it.rarity) + '">' + esc(it.rarity) + '</span>' : '') +
+          '</div>' + body +
+        '</div>' +
+      '</div>';
+    }).join('');
+    return '<h4>插槽内的符文 / 宝石 <span class="mcount">' + arr.length + ' 件</span></h4>' +
+      '<div class="sock-strip">' + chips + '</div>' +
+      '<details class="sock-more"><summary>展开查看 ' + arr.length + ' 件符文 / 宝石的详细属性</summary>' + details + '</details>';
+  }
+
+  /* ---------- 仿游戏/交易站的物品提示框 ---------- */
+
+  function rarityTheme(r) {
+    var k = String(r || '');
+    if (/传奇|傳奇|unique/i.test(k)) return { border: '#af6025', name: '#d3874b' };
+    if (/稀有|rare/i.test(k)) return { border: '#7c6a2a', name: '#f5e56b' };
+    if (/魔法|magic/i.test(k)) return { border: '#3f4f8a', name: '#8f9fff' };
+    return { border: '#443d5c', name: '#d9d5e6' };
+  }
+
+  function tipValueHtml(text) {
+    var s = String(text == null ? '' : text);
+    var re = /[+-]?\d+(?:\.\d+)?%?/g;
+    var out = '', last = 0, m;
+    while ((m = re.exec(s))) {
+      out += esc(s.slice(last, m.index)) + '<span class="tnum">' + esc(m[0]) + '</span>';
+      last = m.index + m[0].length;
+    }
+    return out + esc(s.slice(last));
+  }
+
+  function tipPropsHtml(cleanProps, sockTxt) {
+    var rows = [];
+    (cleanProps || []).forEach(function (p) {
+      p = String(p || '').trim();
+      if (!p) return;
+      var i = p.indexOf(':');
+      if (i === -1) return;
+      var label = p.slice(0, i).trim();
+      var value = p.slice(i + 1).trim();
+      if (!label || !value) return;
+      var info = STAT_INFO[label];
+      var cn = info ? info[0] : label;
+      var color = info ? info[1] : (STAT_INFO_CN[label] || '#ece6fb');
+      rows.push('<div class="tp-row" style="--c:' + color + '"><span class="tp-k" title="' + esc(label) + '">' + esc(cn) + '</span><span class="tp-v">' + esc(value) + '</span></div>');
+    });
+    if (sockTxt) rows.push('<div class="tp-row tp-sock" style="--c:#a99cc9"><span class="tp-k">插槽</span><span class="tp-v">' + esc(sockTxt) + '</span></div>');
+    if (!rows.length) return '';
+    return '<div class="tip-props">' + rows.join('') + '</div>';
+  }
+
+  var TIP_POS = {
+    'pos-imp': ['tip-imp', '固有'],
+    'pos-pre': ['', '前缀'],
+    'pos-suf': ['', '后缀'],
+    'pos-rune': ['tip-rune', '符文'],
+    'pos-ench': ['tip-ench', '附魔'],
+    'pos-desec': ['tip-desec', '亵渎'],
+    'pos-frac': ['tip-frac', '分裂'],
+    'pos-craft': ['tip-craft', '工艺'],
+    'pos-unk': ['', '']
+  };
+
+  function tipModsHtml(s) {
+    var aff = affOf(s).affixes;
+    if (!aff.length) return '';
+    var groups = {};
+    aff.forEach(function (a) { (groups[a.kind] = groups[a.kind] || []).push(a); });
+    var keys = EX.KIND_ORDER.filter(function (k) { return groups[k] && groups[k].length; });
+    Object.keys(groups).forEach(function (k) { if (keys.indexOf(k) === -1) keys.push(k); });
+    return keys.map(function (k, gi) {
+      var lines = groups[k].map(function (a) {
+        var meta = TIP_POS[a.cls] || ['', ''];
+        var tagTxt = meta[1] || '';
+        if (a.tier != null) tagTxt = (tagTxt ? tagTxt + ' ' : '') + 'T' + a.tier;
+        var title = [a.posLabel || '', a.name || '', a.tier != null ? 'T' + a.tier : '', (a.tags || []).map(EX.tagZh).join(' / '), (a.cats || []).map(function (c) { return EX.modCat(c).label; }).join(' / ')].filter(Boolean).join(' · ');
+        return '<div class="tmod ' + meta[0] + '" title="' + esc(title) + '">' +
+          '<span class="tmod-text" title="' + esc(a.text || '') + '">' + tipValueHtml(a.zh || a.text) + '</span>' +
+          (tagTxt ? '<span class="tmod-meta">' + esc(tagTxt) + '</span>' : '') +
+        '</div>';
+      }).join('');
+      return '<div class="tip-mods-group' + (gi ? ' sep-before' : '') + '">' + lines + '</div>';
+    }).join('');
+  }
+
+  function openDetail(id) {
+    var s = findSale(id);
+    if (!s) return;
+    currentDetailId = id;
+    var ex = exOf(s);
+    var icon = s.icon
+      ? '<img class="detail-icon" src="' + esc(s.icon) + '" alt="">'
+      : '<div class="detail-icon"></div>';
+    var chips = '';
+    if (s.rarity) chips += '<span class="chip ' + rarityClass(s.rarity) + '">' + esc(s.rarity) + '</span>';
+    chips += '<span class="chip">' + esc(effCat(s)) + '</span>';
+    if (s.corrupted) chips += '<span class="chip" style="color:#ff8f8f;border-color:#7a2e2e">已污染</span>';
+    if (s.identified === false) chips += '<span class="chip">未鉴定</span>';
+    if (s.stackSize != null) chips += '<span class="chip">堆叠 ' + esc(s.stackSize) + '</span>';
+    if (s.quality) chips += '<span class="chip">品质 ' + esc(s.quality) + '</span>';
+
+    var af = affOf(s);
+    var catLine = af.cats.length
+      ? '<div class="detail-cats"><span class="dc-label">词条分类</span>' + af.cats.map(function (c) {
+          var m = EX.modCat(c.key);
+          return '<span class="mcat" style="' + mcatStyle(m.color) + '">' + esc(c.label) + ' <b>×' + c.count + '</b></span>';
+        }).join('') + '</div>'
+      : '';
+
+    var cleanProps = Array.isArray(s.props) ? s.props.map(function (p) { return EX.cleanMarkup(p); }).filter(Boolean) : [];
+    var sockTxt = socketsLabel(s);
+
+    var raw = s.rawItem || {};
+    var socketedHtml = detailSocketedHtml(s);
+    var reqArr = Array.isArray(s.reqs) && s.reqs.length ? s.reqs : (EX.extractRequirements ? EX.extractRequirements(raw) : []);
+    var grantedArr = Array.isArray(s.granted) && s.granted.length ? s.granted : (EX.extractGrantedSkills ? EX.extractGrantedSkills(raw) : []);
+    var descrTxt = s.descr || (EX.cleanMarkup ? EX.cleanMarkup(raw.descrText || raw.secDescrText || '') : '');
+    var flavourTxt = s.flavour || (EX.flavourText ? EX.flavourText(raw) : '');
+    var noModHtml = s.identified === false
+      ? '该物品在成交时是未鉴定状态，官方接口不会返回未鉴定物品的词缀；鉴定后重新同步才会显示完整词缀。'
+      : '这条记录里没有词缀数据（可能是通货、材料、宝石等本来就没有词缀，或抓取时接口未返回词缀）。可以在游戏内对物品按 Ctrl+C 复制文本，再用「手动补录」补全。';
+
+    /* —— 仿游戏提示框：基础属性 → 需求 → 词缀 → 赋予技能 → 说明 —— */
+    var theme = rarityTheme(s.rarity);
+    var tipParts = [];
+    var tipProps = tipPropsHtml(cleanProps, sockTxt);
+    if (tipProps) tipParts.push(tipProps);
+    if (reqArr && reqArr.length) {
+      tipParts.push((tipParts.length ? '<div class="tip-sep soft"></div>' : '') +
+        '<div class="tip-req">需求：' + reqArr.map(function (x) { return esc(x); }).join(' · ') + '</div>');
+    }
+    var tipMods = tipModsHtml(s);
+    if (tipMods) {
+      tipParts.push((tipParts.length ? '<div class="tip-sep"></div>' : '') + tipMods);
+    } else {
+      tipParts.push((tipParts.length ? '<div class="tip-sep"></div>' : '') + '<div class="tip-nomods">' + esc(noModHtml) + '</div>');
+    }
+    if (grantedArr && grantedArr.length) {
+      tipParts.push('<div class="tip-sep"></div><div class="tip-grant"><span class="tp-k">赋予技能</span> ' +
+        grantedArr.map(function (x) { return esc(x); }).join(' · ') + '</div>');
+    }
+    if (descrTxt || flavourTxt) {
+      tipParts.push('<div class="tip-sep"></div>' +
+        (descrTxt ? '<div class="tip-descr">' + esc(descrTxt) + '</div>' : '') +
+        (flavourTxt ? '<div class="tip-flavour">' + esc(flavourTxt) + '</div>' : ''));
+    }
+    var tipHtml = '<div class="item-tip" style="--tb:' + theme.border + ';--tn:' + theme.name + '">' + tipParts.join('') + '</div>';
+
+    var meta = '<div class="detail-meta">' +
+      '<div><div class="k">成交价</div><div class="v">' + esc(EX.fmtPrice(s.price)) + (ex != null ? ' <span style="color:#9a90b5;font-size:11px">≈ ' + esc(fmtDivFromEx(ex)) + ' 神圣石</span>' : '') + '</div></div>' +
+      '<div><div class="k">成交时间</div><div class="v">' + (s.time ? esc(fmtTime(s.time)) : '未知时间') + '</div></div>' +
+      '<div><div class="k">赛季</div><div class="v">' + esc(seasonLabel(seasonOf(s))) + '</div></div>' +
+      '<div><div class="k">来源</div><div class="v">' + (s.source === 'manual' ? '手动补录' : '自动抓取') + '</div></div>' +
+      '<div><div class="k">基底</div><div class="v">' + esc(s.baseType || '—') + '</div></div>' +
+      '<div><div class="k">物品等级</div><div class="v">' + (s.ilvl != null ? esc(s.ilvl) : '—') + '</div></div>' +
+      '<div><div class="k">买家</div><div class="v">' + esc(s.buyer || '—') + '</div></div>' +
+      (s.note ? '<div style="grid-column:1/-1"><div class="k">备注</div><div class="v">' + esc(s.note) + '</div></div>' : '') +
+      '</div>';
+
+    var optCats = allDetailCats();
+    EX.CATEGORIES.forEach(function (c) { if (optCats.indexOf(c) === -1) optCats.push(c); });
+    var catOptions = '<option value="">自动（当前：' + esc(effCat(s)) + '）</option>' +
+      optCats.map(function (c) { return '<option value="' + esc(c) + '"' + (s.catOverride === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('');
+
+    var html = '' +
+      '<div class="detail-top">' + icon +
+        '<div class="detail-title"><h3>' + esc(s.name || s.typeLine) + '</h3>' +
+        '<div class="tl">' + esc(s.typeLine || '') + '</div>' +
+        '<div class="detail-chips">' + chips + '</div>' +
+        catLine +
+      '</div>' +
+      '</div>' +
+      meta +
+      tipHtml +
+      '<div class="tip-hint">鼠标悬停在词缀上可查看前缀/后缀、词缀名、等阶与词条分类</div>' +
+      socketedHtml +
+      '<details class="raw-details"><summary>原始数据 (JSON)</summary><pre>' + esc(JSON.stringify(s.rawItem || {}, null, 2)) + '</pre></details>' +
+      '<h4>编辑 / 修正</h4>' +
+      '<div class="edit-grid">' +
+        '<label class="field"><span>成交价</span><input id="edAmount" type="number" step="any" min="0" value="' + esc(s.price ? s.price.amount : '') + '"></label>' +
+        '<label class="field"><span>通货</span><input id="edCurrency" list="curList" value="' + esc(s.price ? s.price.currency : '') + '"></label>' +
+        '<label class="field"><span>成交时间</span><input id="edTime" type="datetime-local" value="' + (s.time ? toLocalInput(s.time) : '') + '"></label>' +
+        '<label class="field"><span>赛季</span><input id="edSeason" type="text" list="seasonList" value="' + esc(seasonOf(s)) + '"></label>' +
+        '<label class="field"><span>分类</span><select id="edCat">' + catOptions + '</select></label>' +
+        '<label class="field"><span>买家</span><input id="edBuyer" type="text" value="' + esc(s.buyer || '') + '"></label>' +
+        '<label class="field"><span>备注</span><input id="edNote" type="text" value="' + esc(s.note || '') + '"></label>' +
+      '</div>' +
+      '<div class="detail-actions">' +
+        '<div><button class="btn ghost danger" id="edDelete">删除记录</button> ' +
+        '<button class="btn ghost" id="edCopy">复制物品文本</button></div>' +
+        '<div><button class="btn ghost" data-close="detailOverlay">关闭</button> ' +
+        '<button class="btn primary" id="edSave">保存修改</button></div>' +
+      '</div>';
+
+    $('detailBody').innerHTML = html;
+    $('detailOverlay').classList.remove('hidden');
+    $('edSave').addEventListener('click', saveDetail);
+    $('edDelete').addEventListener('click', deleteDetail);
+    $('edCopy').addEventListener('click', function () {
+      var btn = $('edCopy');
+      var txt = EX.buildItemText ? EX.buildItemText(s) : '';
+      function done() {
+        var old = btn.textContent;
+        btn.textContent = '已复制 ✓';
+        setTimeout(function () { if (btn) btn.textContent = old; }, 1200);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(done, function () { fallbackCopy(txt); done(); });
+      } else {
+        fallbackCopy(txt); done();
+      }
+    });
+  }
+
+  function fallbackCopy(txt) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e) { /* ignore */ }
+  }
+
+  function closeDetail() {
+    $('detailOverlay').classList.add('hidden');
+    currentDetailId = null;
+  }
+
+  function saveDetail() {
+    var s = findSale(currentDetailId);
+    if (!s) return;
+    var amt = parseFloat($('edAmount').value);
+    if (!isFinite(amt) || amt < 0) { alert('请填写有效的成交价'); return; }
+    s.price = { amount: amt, currency: EX.normCurrency($('edCurrency').value || (s.price && s.price.currency) || 'divine') };
+    var tv = $('edTime').value;
+    if (tv) {
+      var t = new Date(tv).getTime();
+      if (!isNaN(t)) s.time = t;
+    }
+    var cat = $('edCat').value;
+    if (cat) s.catOverride = cat; else delete s.catOverride;
+    if ($('edSeason')) {
+      var sea = $('edSeason').value.trim();
+      s.season = sea || state.settings.currentSeason || DEFAULT_SEASON;
+    }
+    s.buyer = $('edBuyer').value.trim();
+    s.note = $('edNote').value.trim();
+    saveSales();
+    closeDetail();
+  }
+
+  function deleteDetail() {
+    var s = findSale(currentDetailId);
+    if (!s) return;
+    if (!confirm('确定删除这条记录？\n\n' + (s.name || s.typeLine) + ' · ' + EX.fmtPrice(s.price) + '\n\n删除后不可恢复（除非你有备份）。')) return;
+    state.sales = state.sales.filter(function (x) { return x.id !== currentDetailId; });
+    saveSales();
+    closeDetail();
+  }
+
+  /* ================= 手动补录 ================= */
+
+  function fillCatSelect(sel) {
+    sel.innerHTML = '<option value="">自动识别</option>' + EX.CATEGORIES.map(function (c) {
+      return '<option value="' + esc(c) + '">' + esc(c) + '</option>';
+    }).join('');
+  }
+
+  function openAdd() {
+    $('addText').value = '';
+    $('addAmount').value = '';
+    $('addCurrency').value = 'divine';
+    $('addTime').value = toLocalInput(Date.now());
+    $('addNote').value = '';
+    if ($('addSeason')) $('addSeason').value = state.settings.currentSeason || DEFAULT_SEASON;
+    fillCatSelect($('addCat'));
+    $('addOverlay').classList.remove('hidden');
+    setTimeout(function () { $('addText').focus(); }, 50);
+  }
+
+  async function saveAdd() {
+    var text = $('addText').value;
+    if (!text || !text.trim()) { alert('请先粘贴物品文本（游戏内 Ctrl+C）。'); return; }
+    var item = EX.parseItemText(text);
+    if (!item || !(item.typeLine || item.name)) {
+      alert('没能从文本中识别出物品。\n请确认粘贴的是游戏内把鼠标悬停在物品上按 Ctrl+C 复制的完整文本，或交易站物品 JSON。');
+      return;
+    }
+    var amt = parseFloat($('addAmount').value);
+    if (!isFinite(amt) || amt < 0) { alert('请填写有效的成交价。'); return; }
+    var cur = EX.normCurrency($('addCurrency').value || 'divine');
+    var timeVal = $('addTime').value;
+    var timeMs = timeVal ? new Date(timeVal).getTime() : Date.now();
+    if (isNaN(timeMs)) timeMs = Date.now();
+    var cat = $('addCat').value;
+    var note = $('addNote').value.trim();
+
+    var rec = EX.normalizeRecord(
+      { item: item, price: { amount: amt, currency: cur } },
+      {
+        source: 'manual',
+        time: timeMs,
+        note: note,
+        id: 'manual:' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+        catOverride: cat || undefined
+      }
+    );
+    if (!rec) { alert('生成记录失败：物品文本里缺少必要字段。'); return; }
+    var addSeason = $('addSeason') ? $('addSeason').value.trim() : '';
+    rec.season = addSeason || state.settings.currentSeason || DEFAULT_SEASON;
+    state.sales.push(rec);
+    if (filters.season && filters.season !== rec.season) filters.season = '';
+    await saveSales();
+    $('addOverlay').classList.add('hidden');
+  }
+
+  /* ================= 导入导出 ================= */
+
+  function download(name, content, mime) {
+    var blob = new Blob([content], { type: mime || 'application/octet-stream' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); if (a.parentNode) a.parentNode.removeChild(a); }, 800);
+  }
+
+  function stamp() {
+    var d = new Date();
+    return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' + pad2(d.getHours()) + pad2(d.getMinutes());
+  }
+
+  function csvCell(v) {
+    return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  }
+
+  function exportCsv() {
+    if (!state.sales.length) { alert('还没有记录可以导出。'); return; }
+    var list = state.sales.slice().sort(function (a, b) { return (b.time || 0) - (a.time || 0); });
+    var headers = ['成交时间', '赛季', '分类', '稀有度', '名称', '基底', '物品等级', '品质', '成交价', '通货', '折合' + baseLabel(), '折合神圣石', '来源', '买家', '备注', '词条分类', '词缀'];
+    var lines = [headers.map(csvCell).join(',')];
+    list.forEach(function (s) {
+      var ex = exOf(s);
+      var affText = affOf(s).cats.map(function (c) { return c.label + '×' + c.count; }).join(' ');
+      lines.push([
+        s.time ? fmtTime(s.time) : '',
+        seasonOf(s),
+        effCat(s),
+        s.rarity || '',
+        s.name || '',
+        s.baseType || '',
+        s.ilvl != null ? s.ilvl : '',
+        s.quality || '',
+        s.price ? s.price.amount : '',
+        s.price ? s.price.currency : '',
+        ex != null ? Math.round(ex * 100) / 100 : '',
+        ex != null ? Math.round(ex / divRate() * 10000) / 10000 : '',
+        s.source === 'manual' ? '手动' : '自动',
+        s.buyer || '',
+        s.note || '',
+        affText,
+        allModsZhText(s).join(' | ')
+      ].map(csvCell).join(','));
+    });
+    download('poe2-sales-' + stamp() + '.csv', '\ufeff' + lines.join('\r\n'), 'text/csv;charset=utf-8');
+  }
+
+  function exportJson() {
+    var list = state.sales.slice().sort(function (a, b) { return (b.time || 0) - (a.time || 0); });
+    var payload = { app: 'poe2-sales-ledger', format: 1, exportedAt: new Date().toISOString(), settings: state.settings, sales: list };
+    download('poe2-sales-backup-' + stamp() + '.json', JSON.stringify(payload, null, 2), 'application/json');
+  }
+
+  function importJsonFile(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var j = JSON.parse(String(reader.result));
+        var arr = Array.isArray(j) ? j : (j && Array.isArray(j.sales) ? j.sales : null);
+        if (!arr) { alert('文件格式不对：找不到 sales 数组。'); return; }
+        var map = {};
+        state.sales.forEach(function (s) { map[s.id] = s; });
+        var added = 0, skipped = 0;
+        arr.forEach(function (s) {
+          if (!s || !s.id || !s.price) { skipped++; return; }
+          if (map[s.id]) { skipped++; return; }
+          if (typeof s.season !== 'string' || !s.season.trim()) s.season = state.settings.currentSeason || DEFAULT_SEASON;
+          else s.season = s.season.trim();
+          map[s.id] = s;
+          added++;
+        });
+        state.sales = Object.keys(map).map(function (k) { return map[k]; });
+        saveSales().then(function () {
+          alert('导入完成：新增 ' + added + ' 条，跳过重复/无效 ' + skipped + ' 条。');
+        });
+      } catch (e) {
+        alert('导入失败：' + (e && e.message || e));
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  }
+
+  function exportDiag() {
+    if (!state.diag.length) { alert('目前没有诊断样本。\n诊断样本只在「打开了 History 页面、但扩展没识别出卖单」时才会自动留下。'); return; }
+    var payload = {
+      app: 'poe2-sales-ledger', kind: 'diagnostics',
+      exportedAt: new Date().toISOString(),
+      salesCount: state.sales.length,
+      userAgent: navigator.userAgent,
+      diag: state.diag
+    };
+    download('poe2-ledger-diag-' + stamp() + '.json', JSON.stringify(payload, null, 2), 'application/json');
+  }
+
+  /* ================= 设置 ================= */
+
+  function syncServerUI() {
+    var sel = $('serverSel');
+    var v = sel ? sel.value : 'auto';
+    var cn = v === 'cn' || (v === 'auto' && effServer() === 'cn');
+    var ar = $('autoRate');
+    if (ar) ar.disabled = cn;
+    var hint = $('serverHint');
+    if (hint) hint.textContent = cn
+      ? '腾讯国服：汇率来自国服交易站，与 poe.ninja 不通用，请手动填写并保存；自动更新汇率已停用。'
+      : '国际服：打开账本时会通过 poe.ninja 自动更新当前赛季汇率（可取消勾选改为手动）。';
+    var btn = $('btnRateNow');
+    if (btn) btn.disabled = cn;
+  }
+
+  function openSettings() {
+    if ($('serverSel')) $('serverSel').value = state.settings.server || 'auto';
+    if ($('seasonCurrent')) $('seasonCurrent').value = state.settings.currentSeason || DEFAULT_SEASON;
+    $('rateDivine').value = state.settings.rates.divine != null ? state.settings.rates.divine : 170;
+    $('rateChaos').value = state.settings.rates.chaos != null ? state.settings.rates.chaos : 8;
+    $('autoRate').checked = state.settings.autoRate !== false;
+    syncServerUI();
+    var m = state.settings.rateMeta;
+    if (m && m.updatedAt) {
+      $('rateStatus').textContent = '上次更新：' + rateStamp(m.updatedAt) + ' · ' + (m.league || '') + ' · 1 神圣石 ≈ ' + fmtRate(state.settings.rates.divine) + ' 崇高石';
+    } else {
+      $('rateStatus').textContent = '尚未自动更新，当前汇率 1 神圣石 = ' + fmtRate(state.settings.rates.divine) + ' 崇高石';
+    }
+    $('rateStatus').className = 'rate-status';
+    $('diagInfo').textContent = '已缓存的诊断样本：' + state.diag.length + ' 条';
+    $('settingsOverlay').classList.remove('hidden');
+  }
+
+  async function saveSettingsClick() {
+    var rd = parseFloat($('rateDivine').value);
+    var rc = parseFloat($('rateChaos').value);
+    if (!isFinite(rd) || rd <= 0 || !isFinite(rc) || rc <= 0) { alert('汇率需要是大于 0 的数字。'); return; }
+    var g = effGame();
+    var nextRates = g === 'poe1'
+      ? normalizeRates('poe1', { divine: rd, exalted: rc, chaos: 1 })
+      : normalizeRates('poe2', { divine: rd, chaos: rc, exalted: 1 });
+    state.settings.rates = nextRates;
+    var rb = Object.assign({}, state.settings.ratesByGame || {});
+    rb[g] = nextRates;
+    state.settings.ratesByGame = rb;
+    state.settings.ratesGame = g;
+    state.settings.autoRate = !!$('autoRate').checked;
+    if ($('serverSel')) state.settings.server = $('serverSel').value || 'auto';
+    if ($('seasonCurrent')) {
+      var sc = $('seasonCurrent').value.trim();
+      if (!sc) { alert('当前赛季不能为空。'); return; }
+      state.settings.currentSeason = sc;
+    }
+    await saveSettings();
+    $('settingsOverlay').classList.add('hidden');
+    renderAll();
+  }
+
+  async function clearAll() {
+    if (!state.sales.length) { alert('当前没有记录。'); return; }
+    if (!confirm('确定清空全部 ' + state.sales.length + ' 条成交记录？\n建议先「导出 JSON」备份。')) return;
+    if (!confirm('再次确认：清空后不可恢复！')) return;
+    state.sales = [];
+    await store.set({ sales: [], unseenCount: 0 });
+    renderAll();
+    $('settingsOverlay').classList.add('hidden');
+  }
+
+  /* ================= 事件绑定 ================= */
+
+  function bindEvents() {
+    $('btnAdd').addEventListener('click', openAdd);
+    $('addSave').addEventListener('click', saveAdd);
+    $('btnExportCsv').addEventListener('click', exportCsv);
+    $('btnExportJson').addEventListener('click', exportJson);
+    $('btnSettings').addEventListener('click', openSettings);
+    if ($('serverSel')) $('serverSel').addEventListener('change', syncServerUI);
+    $('settingsSave').addEventListener('click', saveSettingsClick);
+    $('btnRateNow').addEventListener('click', function () { refreshRates(true); });
+    $('btnClear').addEventListener('click', clearAll);
+    $('btnDiag').addEventListener('click', exportDiag);
+
+    $('btnImport').addEventListener('click', function () { $('fileImport').click(); });
+    $('fileImport').addEventListener('change', function (ev) {
+      var f = ev.target.files && ev.target.files[0];
+      if (f) importJsonFile(f);
+      ev.target.value = '';
+    });
+
+    var fq = $('fq');
+    var tmr = null;
+    fq.addEventListener('input', function () {
+      clearTimeout(tmr);
+      tmr = setTimeout(function () {
+        filters.q = fq.value || '';
+        renderTable();
+      }, 120);
+    });
+    $('fcat').addEventListener('change', function () { filters.cat = this.value; renderCatBars(); renderTable(); });
+    $('fcur').addEventListener('change', function () { filters.cur = this.value; renderTable(); });
+    $('frange').addEventListener('change', function () { filters.range = this.value; renderTable(); });
+    $('fsort').addEventListener('change', function () { filters.sort = this.value; renderTable(); });
+    var headEl = document.querySelector('#salesTable thead');
+    if (headEl) headEl.addEventListener('click', function (ev) {
+      var th = ev.target.closest ? ev.target.closest('th.sortable') : null;
+      if (!th) return;
+      var k = th.getAttribute('data-sortkey');
+      if (k === 'price') filters.sort = (filters.sort === 'price_desc') ? 'price_asc' : 'price_desc';
+      else filters.sort = (filters.sort === 'time_desc') ? 'time_asc' : 'time_desc';
+      var fs = $('fsort');
+      if (fs) fs.value = filters.sort;
+      renderTable();
+    });
+    $('fmod').addEventListener('change', function () { filters.fmod = this.value; renderTable(); });
+
+    $('viewTabs').addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('[data-view]') : null;
+      if (b) setView(b.getAttribute('data-view'));
+    });
+    $('modChips').addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('[data-modcat]') : null;
+      if (!b) return;
+      filters.modCat = b.getAttribute('data-modcat') || '';
+      renderModsView();
+    });
+    $('modSections').addEventListener('click', function (ev) {
+      var exBtn = ev.target.closest ? ev.target.closest('[data-expand-cat]') : null;
+      if (exBtn) {
+        var k = exBtn.getAttribute('data-expand-cat');
+        expandedCats[k] = !expandedCats[k];
+        renderModsView();
+        return;
+      }
+      var row = ev.target.closest ? ev.target.closest('.mrow[data-id]') : null;
+      if (row) openDetail(row.getAttribute('data-id'));
+    });
+    var mqEl = $('mq');
+    var mtmr = null;
+    mqEl.addEventListener('input', function () {
+      clearTimeout(mtmr);
+      mtmr = setTimeout(function () { filters.mq = mqEl.value || ''; renderModsView(); }, 120);
+    });
+
+    $('tbody').addEventListener('click', function (ev) {
+      var tr = ev.target.closest ? ev.target.closest('tr[data-id]') : null;
+      if (tr) openDetail(tr.getAttribute('data-id'));
+    });
+
+    document.addEventListener('click', function (ev) {
+      var c = ev.target.closest ? ev.target.closest('[data-close]') : null;
+      if (c) {
+        var ov = $(c.getAttribute('data-close'));
+        if (ov) ov.classList.add('hidden');
+        if (c.getAttribute('data-close') === 'detailOverlay') currentDetailId = null;
+      }
+      if (ev.target && ev.target.classList && ev.target.classList.contains('overlay')) {
+        ev.target.classList.add('hidden');
+        if (ev.target.id === 'detailOverlay') currentDetailId = null;
+      }
+    });
+
+    document.addEventListener('error', function (ev) {
+      var t = ev.target;
+      if (t && t.tagName === 'IMG') {
+        if (t.classList.contains('item-icon')) {
+          var sp = document.createElement('span');
+          sp.className = 'item-icon placeholder';
+          sp.textContent = '◆';
+          if (t.parentNode) t.parentNode.replaceChild(sp, t);
+        } else if (t.classList.contains('detail-icon')) {
+          var dp = document.createElement('div');
+          dp.className = 'detail-icon placeholder';
+          dp.textContent = '◆';
+          if (t.parentNode) t.parentNode.replaceChild(dp, t);
+        } else if (t.classList.contains('sock-icon') || t.classList.contains('sock-chip-icon')) {
+          var cp = document.createElement('span');
+          cp.className = t.className + ' placeholder';
+          cp.textContent = '◆';
+          if (t.parentNode) t.parentNode.replaceChild(cp, t);
+        }
+      }
+    }, true);
+
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') {
+        var overlays = document.querySelectorAll('.overlay:not(.hidden)');
+        if (overlays.length) {
+          var top = overlays[overlays.length - 1];
+          top.classList.add('hidden');
+          if (top.id === 'detailOverlay') currentDetailId = null;
+        }
+      }
+    });
+
+    chrome.storage.onChanged.addListener(function (changes, area) {
+      if (area !== 'local') return;
+      if (changes.sales || changes.settings || changes.diag) {
+        load().then(function () {
+          chrome.runtime.sendMessage({ type: 'seen' }, function () { void chrome.runtime.lastError; });
+        });
+      }
+    });
+  }
+
+  /* ================= 启动 ================= */
+
+  bindEvents();
+  load();
+  chrome.runtime.sendMessage({ type: 'seen' }, function () { void chrome.runtime.lastError; });
+  // 打开账本时如果正好有新同步，也清掉角标
+  setTimeout(function () {
+    chrome.runtime.sendMessage({ type: 'seen' }, function () { void chrome.runtime.lastError; });
+  }, 800);
+})();
