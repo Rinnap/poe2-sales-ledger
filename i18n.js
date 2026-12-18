@@ -46,6 +46,13 @@
     '折合神圣石（按当前汇率）': 'in Divine Orbs (at current rates)',
     '按类型汇总': 'By Category',
     '成交笔数 · 折合神圣石': 'Trades · Divine Orbs',
+    '汇总指标': 'Aggregate metric',
+    '笔数': 'Trades',
+    '价值': 'Value',
+    '成交笔数': 'trades',
+    '点击筛选': 'Click to filter',
+    '暂无可折算的成交价值': 'No convertible sale value yet',
+    '其余分类合并显示，下方图例可单独点击筛选': 'Smaller categories are grouped; click them in the legend below to filter',
     '成交列表': 'Sales List',
     '词条视图': 'Affix View',
     '词条视图按词缀类型（生命 / 抗性 / 伤害 / 技能等级…）归类，点击任意条目查看完整属性':
@@ -418,6 +425,12 @@
     /* 年份文本：1.0 赛季 · 今日 3 笔 · 手动 1 笔 */
     [/^(.+?)\s*·\s*今日\s*(\d+)\s*笔\s*·\s*手动\s*(\d+)\s*笔$/,
       function (m, a, b, c) { return applyTerms(a) + ' · ' + b + ' today · ' + c + ' manual'; }],
+    /* 类型汇总饼图：共 N 类 / 其余 N 类 / 图例数值 / 扇区 title */
+    [/^共\s*(\d+)\s*类$/, '$1 categories'],
+    [/^其余\s*(\d+)\s*类$/, 'Other $1 categories'],
+    [/^(\d+)\s*笔$/, '$1 trades'],
+    [/^([\d.,]+)\s*神圣石$/, '$1 Divine'],
+    [/^(.+?)：([\d.]+)%$/, function (m, a, b) { return translateCore(a) + ': ' + b + '%'; }],
     /* cat stats hint: 共 6 类 · 成交笔数 · 折合神圣石 */
     [/^共\s*(\d+)\s*类\s*·\s*成交笔数\s*·\s*折合神圣石$/, '$1 categories · Trades · In Divine'],
     /* 展开其余 N 类 ▾ */

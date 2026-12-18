@@ -72,21 +72,37 @@ main{max-width:1280px;margin:0 auto;padding:20px 22px 40px}
 .chart svg{width:100%;height:auto;display:block}
 .chart .empty-chart{color:var(--muted);font-size:13px;padding:30px 0;text-align:center}
 
-.cat-bars{display:flex;flex-direction:column;gap:7px}
-.cat-list{display:flex;flex-direction:column;gap:6px}
-.cat-list.expanded{max-height:300px;overflow-y:auto;padding-right:4px;scrollbar-width:thin;scrollbar-color:#4a3a78 transparent}
-.cat-list.expanded::-webkit-scrollbar{width:6px}
-.cat-list.expanded::-webkit-scrollbar-thumb{background:#4a3a78;border-radius:3px}
-.cat-row{display:grid;grid-template-columns:74px 1fr 138px;gap:8px;align-items:center;font-size:12.5px;border-radius:6px;padding:1px 4px;margin:0 -4px;cursor:pointer;transition:background .12s}
-.cat-row:hover{background:#241d3a}
-.cat-row.on{background:#2a2147;box-shadow:inset 0 0 0 1px #6d4fd0}
-.cat-row .name{color:#d8cff0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cat-row .bar{height:10px;background:#241d3a;border-radius:5px;overflow:hidden;border:1px solid #2e2648}
-.cat-row .bar i{display:block;height:100%;background:linear-gradient(90deg,#6d3fd6,#a878ff,#d9bbff);border-radius:5px;min-width:2px}
-.cat-row .num{font-size:11.5px;color:var(--muted);text-align:right;white-space:nowrap}
-.cat-toggle{margin-top:2px;width:100%;padding:5px 10px;border-radius:8px;border:1px dashed #453a6b;background:#1c1730;color:#bfb2e6;font-size:12px;cursor:pointer;transition:all .15s}
-.cat-toggle:hover{border-color:#8b5cf6;color:#fff;background:#241c3d}
-.cat-row .num b{color:#fff;font-weight:600}
+/* ---------- 按类型汇总：环形饼图（笔数 / 价值 切换） ---------- */
+.cat-head{display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden}
+.cat-head .hint{margin-left:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cat-mode{display:inline-flex;flex:none;background:#171226;border:1px solid var(--line);border-radius:7px}
+.cat-mode button{border:0;background:transparent;color:var(--muted);font-family:inherit;font-size:11px;line-height:15px;padding:1px 9px;border-radius:6px;cursor:pointer;transition:all .12s;white-space:nowrap}
+.cat-mode button:hover{color:#e7defc}
+.cat-mode button.on{background:linear-gradient(180deg,#8b5cf6,#6d3fd6);color:#fff;font-weight:600}
+.cat-bars{display:flex;gap:14px;height:193.5px;overflow:hidden}
+.donut-wrap{flex:0 0 178px;width:178px;height:100%;display:flex;align-items:center;justify-content:center}
+.donut{width:176px;height:176px;display:block;overflow:visible}
+.donut-seg{cursor:pointer;transition:stroke-width .14s,opacity .14s}
+.donut-seg.hov,.donut-seg:hover{stroke-width:35}
+.donut-seg.on{stroke-width:36}
+.donut-seg.dim{opacity:.32}
+.donut-total{fill:#fff;font-weight:700}
+.donut-sub{fill:#9a90b5;font-size:11px}
+.cat-legend{flex:1;min-width:0;height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:1px;padding-right:4px;scrollbar-width:thin;scrollbar-color:#4a3a78 transparent}
+.cat-legend::-webkit-scrollbar{width:6px}
+.cat-legend::-webkit-scrollbar-thumb{background:#4a3a78;border-radius:3px}
+.cl-row{display:flex;align-items:center;gap:7px;width:100%;border:0;background:transparent;color:#d8cff0;font-family:inherit;font-size:12.5px;line-height:1.25;padding:3px 6px;border-radius:6px;cursor:pointer;text-align:left;transition:background .12s;flex:none}
+.cl-row .dot{flex:none;width:9px;height:9px;border-radius:50%}
+.cl-row .cl-name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cl-row .cl-val{flex:none;font-size:11.5px;color:#e7defc;white-space:nowrap}
+.cl-row .cl-pct{flex:none;width:42px;text-align:right;font-size:11px;color:var(--muted)}
+.cl-row.sub{font-size:11.5px;color:#a99cc9;padding-top:2px;padding-bottom:2px}
+.cl-row.sub .cl-val{color:#c9bfe2}
+.cl-row.sup{cursor:default;background:#1a1530;color:#bfb2e6;padding-top:4px;padding-bottom:4px}
+.cl-row.sup .cl-val{color:#e7defc}
+.cl-row:hover{background:#241d3a}
+.cl-row.on,.cl-row.hov{background:#2a2147;box-shadow:inset 0 0 0 1px #6d4fd0}
+.cl-row.sup.hov{background:#241d3a;box-shadow:none}
 .cat-empty{color:var(--muted);font-size:13px;padding:20px 0;text-align:center}
 
 /* ---------- table ---------- */

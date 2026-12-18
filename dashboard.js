@@ -930,10 +930,21 @@
     $('chart').innerHTML = svg;
   }
 
-  var CAT_COLLAPSED_N = 6;
-  var catExpanded = false;
+  /* ---------- 按类型汇总：环形图（可切换「笔数 / 价值」），点击图例或扇区筛选 ---------- */
+  var CAT_TOP_N = 8;
+  var CAT_COLORS = ['#a878ff', '#ffc440', '#6fdc9a', '#7bc8ff', '#ff8fb1', '#ffa25c', '#5fd4d0', '#ff7f7f'];
+  var CAT_OTHER_KEY = '__other__';
+  var CAT_OTHER_COLOR = '#5f5384';
+  var catMetric = 'count'; /* 'count' = 按交易笔数；'value' = 按折合神圣石数量 */
+
+  function catVal(map, k, metric) {
+    return metric === 'value' ? map[k].ex : map[k].count;
+  }
 
   function renderCatBars() {
+    var wrap = $('catBars');
+    if (!wrap) return;
+    var metric = catMetric === 'value' ? 'value' : 'count';
     var map = {};
     scopedSales().forEach(function (s) {
       var c = effCat(s);
@@ -942,47 +953,128 @@
       var ex = exOf(s);
       if (ex != null) map[c].ex += ex;
     });
-    var keys = Object.keys(map).sort(function (a, b) {
+    var keys = Object.keys(map);
+    keys.sort(function (a, b) {
+      var va = catVal(map, a, metric), vb = catVal(map, b, metric);
+      if (vb !== va) return vb - va;
       if (map[b].count !== map[a].count) return map[b].count - map[a].count;
       return map[b].ex - map[a].ex;
     });
-    if (!keys.length) {
-      $('catBars').innerHTML = '<div class="cat-empty">暂无数据</div>';
+    var totalCats = keys.length;
+    var hint = $('catHint');
+    if (hint) hint.textContent = totalCats ? ('共 ' + totalCats + ' 类') : '';
+    wrap.onmouseover = wrap.onmouseleave = wrap.onclick = null;
+    if (!totalCats) {
+      wrap.innerHTML = '<div class="cat-empty">暂无数据</div>';
       return;
     }
-    var max = 0;
-    keys.forEach(function (k) { if (map[k].count > max) max = map[k].count; });
-    var total = keys.length;
-    var expanded = catExpanded && total > CAT_COLLAPSED_N;
-    var shown = expanded ? keys : keys.slice(0, CAT_COLLAPSED_N);
-    var hint = $('catHint');
-    if (hint) hint.textContent = '共 ' + total + ' 类 · 成交笔数 · 折合神圣石';
-    var rows = shown.map(function (k) {
-      var pct = Math.max(3, Math.round(map[k].count / max * 100));
-      return '<div class="cat-row' + (filters.cat === k ? ' on' : '') + '" data-cat="' + esc(k) + '" title="点击筛选「' + esc(k) + '」">' +
-        '<div class="name" title="' + esc(k) + '">' + esc(k) + '</div>' +
-        '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
-        '<div class="num"><b>' + map[k].count + '</b> 笔 · ' + esc(fmtDivFromEx(map[k].ex)) + ' 神圣石</div>' +
-      '</div>';
-    }).join('');
-    var more = '';
-    if (total > CAT_COLLAPSED_N) {
-      more = '<button type="button" class="cat-toggle" id="catToggle">' +
-        (expanded ? '收起 ▴' : '展开其余 ' + (total - CAT_COLLAPSED_N) + ' 类 ▾') +
-      '</button>';
+    var active = keys.filter(function (k) { return catVal(map, k, metric) > 0; });
+    var totalVal = 0;
+    active.forEach(function (k) { totalVal += catVal(map, k, metric); });
+    if (!(totalVal > 0)) {
+      wrap.innerHTML = '<div class="cat-empty">暂无可折算的成交价值</div>';
+      return;
     }
-    $('catBars').innerHTML = '<div class="cat-list' + (expanded ? ' expanded' : '') + '">' + rows + '</div>' + more;
-    var tg = $('catToggle');
-    if (tg) tg.addEventListener('click', function () { catExpanded = !catExpanded; renderCatBars(); });
-    [].forEach.call($('catBars').querySelectorAll('.cat-row'), function (row) {
-      row.addEventListener('click', function () {
-        var k = row.getAttribute('data-cat');
-        filters.cat = (filters.cat === k) ? '' : k;
-        $('fcat').value = filters.cat;
-        renderCatBars();
-        renderTable();
-      });
+    var topKeys = active.slice(0, CAT_TOP_N);
+    var restKeys = active.slice(CAT_TOP_N);
+    var slices = topKeys.map(function (k, i) {
+      return { key: k, val: catVal(map, k, metric), color: CAT_COLORS[i % CAT_COLORS.length], cats: [k], other: false };
     });
+    if (restKeys.length) {
+      var restVal = 0;
+      restKeys.forEach(function (k) { restVal += catVal(map, k, metric); });
+      slices.push({ key: CAT_OTHER_KEY, val: restVal, color: CAT_OTHER_COLOR, cats: restKeys, other: true });
+    }
+    var sliceOn = -1;
+    if (filters.cat) {
+      slices.forEach(function (sl, i) { if (sl.cats.indexOf(filters.cat) !== -1) sliceOn = i; });
+    }
+
+    /* --- 环形图（stroke-dasharray 画弧，支持 100% 单扇区） --- */
+    var CX = 90, CY = 90, R = 66, SW = 30, C = 2 * Math.PI * R;
+    var gap = slices.length > 1 ? 2.4 : 0;
+    var acc = 0, segs = '';
+    slices.forEach(function (sl, i) {
+      var pct = sl.val / totalVal * 100;
+      var dash = sl.val / totalVal * C;
+      var seg = slices.length === 1 ? C : Math.max(0.9, dash - gap);
+      var pctTxt = Math.round(pct * 10) / 10;
+      var title = sl.other ? ('其余 ' + sl.cats.length + ' 类：' + pctTxt + '%') : (sl.key + '：' + pctTxt + '%');
+      segs += '<circle class="donut-seg' + (i === sliceOn ? ' on' : '') + (sliceOn !== -1 && i !== sliceOn ? ' dim' : '') + '"' +
+        ' data-slice="' + esc(sl.key) + '" data-cat="' + esc(sl.other ? '' : sl.key) + '"' +
+        ' cx="' + CX + '" cy="' + CY + '" r="' + R + '" fill="none" stroke="' + sl.color + '" stroke-width="' + SW + '"' +
+        ' stroke-dasharray="' + seg.toFixed(2) + ' ' + (C - seg).toFixed(2) + '"' +
+        ' stroke-dashoffset="' + (-acc).toFixed(2) + '" transform="rotate(-90 ' + CX + ' ' + CY + ')">' +
+        '<title>' + esc(title) + '</title></circle>';
+      acc += dash;
+    });
+    var totalTxt = metric === 'value' ? fmtDivFromEx(totalVal) : String(totalVal);
+    var subTxt = metric === 'value' ? '神圣石' : '成交笔数';
+    var fs = totalTxt.length <= 4 ? 30 : (totalTxt.length <= 6 ? 24 : 19);
+    var center = '<text class="donut-total" x="' + CX + '" y="' + (CY - 1) + '" text-anchor="middle" font-size="' + fs + '">' + esc(totalTxt) + '</text>' +
+      '<text class="donut-sub" x="' + CX + '" y="' + (CY + 17) + '" text-anchor="middle">' + esc(subTxt) + '</text>';
+    var svg = '<svg class="donut" viewBox="0 0 180 180" role="img" aria-label="按类型汇总">' +
+      '<circle cx="' + CX + '" cy="' + CY + '" r="' + R + '" fill="none" stroke="#221a3a" stroke-width="' + SW + '"/>' +
+      segs + center + '</svg>';
+
+    /* --- 图例：全部类别（前 8 类为扇区色，其余归入「其余 N 类」），可滚动、可点击筛选 --- */
+    function rowHtml(k, color, sliceKey, v, cls, title) {
+      var pctTxt = (Math.round(v / totalVal * 1000) / 10) + '%';
+      var vTxt = metric === 'value' ? (fmtDivFromEx(v) + ' 神圣石') : (v + ' 笔');
+      var tag = cls.indexOf('sup') !== -1 ? 'div' : 'button';
+      return '<' + tag + (tag === 'button' ? ' type="button"' : '') +
+        ' class="cl-row' + (cls ? ' ' + cls : '') + (k && filters.cat === k ? ' on' : '') + '"' +
+        (tag === 'button' ? ' data-cat="' + esc(k) + '"' : '') +
+        ' data-slice="' + esc(sliceKey) + '"' +
+        (title ? ' title="' + esc(title) + '"' : '') + '>' +
+        '<i class="dot" style="background:' + color + '"></i>' +
+        '<span class="cl-name">' + esc(k) + '</span>' +
+        '<span class="cl-val">' + esc(vTxt) + '</span>' +
+        '<span class="cl-pct">' + pctTxt + '</span>' +
+        '</' + tag + '>';
+    }
+    var legendRows = topKeys.map(function (k, i) {
+      return rowHtml(k, CAT_COLORS[i % CAT_COLORS.length], k, catVal(map, k, metric), '', '点击筛选');
+    });
+    if (restKeys.length) {
+      legendRows.push(rowHtml('其余 ' + restKeys.length + ' 类', CAT_OTHER_COLOR, CAT_OTHER_KEY, slices[slices.length - 1].val, 'sup', '其余分类合并显示，下方图例可单独点击筛选'));
+      restKeys.forEach(function (k) {
+        legendRows.push(rowHtml(k, CAT_OTHER_COLOR, CAT_OTHER_KEY, catVal(map, k, metric), 'sub', '点击筛选'));
+      });
+    }
+    keys.forEach(function (k) {
+      if (catVal(map, k, metric) > 0) return; /* 零值分类（如价值模式下未折算） */
+      legendRows.push(rowHtml(k, '#3c3358', '', 0, 'sub', '点击筛选'));
+    });
+    wrap.innerHTML = '<div class="donut-wrap">' + svg + '</div>' +
+      '<div class="cat-legend" role="list">' + legendRows.join('') + '</div>';
+
+    /* --- 联动：悬停高亮对应扇区 / 图例；点击筛选分类 --- */
+    function clearHov() {
+      [].forEach.call(wrap.querySelectorAll('.hov'), function (el) { el.classList.remove('hov'); });
+    }
+    wrap.onmouseover = function (ev) {
+      var t = ev.target && ev.target.closest ? ev.target.closest('.cl-row,.donut-seg') : null;
+      if (!t) return;
+      clearHov();
+      var sl = t.getAttribute('data-slice');
+      var fromDonut = t.classList.contains('donut-seg');
+      [].forEach.call(wrap.querySelectorAll('[data-slice]'), function (el) {
+        if (el === t) { el.classList.add('hov'); return; }
+        if (sl && el.getAttribute('data-slice') === sl && (fromDonut || el.classList.contains('donut-seg'))) el.classList.add('hov');
+      });
+    };
+    wrap.onmouseleave = clearHov;
+    wrap.onclick = function (ev) {
+      var t = ev.target && ev.target.closest ? ev.target.closest('.cl-row,.donut-seg') : null;
+      if (!t) return;
+      var k = t.getAttribute('data-cat');
+      if (!k) return;
+      filters.cat = (filters.cat === k) ? '' : k;
+      if ($('fcat')) $('fcat').value = filters.cat;
+      renderCatBars();
+      renderTable();
+    };
   }
 
   function getFiltered() {
@@ -2365,6 +2457,20 @@
       }, 120);
     });
     $('fcat').addEventListener('change', function () { filters.cat = this.value; renderCatBars(); renderTable(); });
+    var cmode = $('catMode');
+    if (cmode) cmode.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('button[data-metric]') : null;
+      if (!b) return;
+      var m = b.getAttribute('data-metric') === 'value' ? 'value' : 'count';
+      if (m === catMetric) return;
+      catMetric = m;
+      [].forEach.call(cmode.querySelectorAll('button[data-metric]'), function (x) {
+        var on = x === b;
+        x.classList.toggle('on', on);
+        x.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      renderCatBars();
+    });
     $('fcur').addEventListener('change', function () { filters.cur = this.value; renderTable(); });
     $('frange').addEventListener('change', function () { filters.range = this.value; renderTable(); });
     $('fsort').addEventListener('change', function () { filters.sort = this.value; renderTable(); });

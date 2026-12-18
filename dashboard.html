@@ -38,7 +38,11 @@
       <div id="chart" class="chart"></div>
     </div>
     <div class="panel">
-      <h2>按类型汇总 <span class="hint" id="catHint">成交笔数 · 折合神圣石</span></h2>
+      <h2 class="cat-head">按类型汇总 <span class="hint" id="catHint">共 0 类</span>
+        <span class="cat-mode" id="catMode" role="tablist" aria-label="汇总指标">
+          <button type="button" data-metric="count" class="on" role="tab" aria-selected="true">笔数</button><button type="button" data-metric="value" role="tab" aria-selected="false">价值</button>
+        </span>
+      </h2>
       <div id="catBars" class="cat-bars"></div>
     </div>
   </section>
