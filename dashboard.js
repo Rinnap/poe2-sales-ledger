@@ -551,12 +551,21 @@
     state.sales.forEach(function (s) {
       if (fixSeasonRecord(s, curSeason, sctx)) seasonBackfill = true;
     });
-    if (seasonBackfill) {
+    /* 旧记录里存的分类（如繁体物品被误判为「其他」）：按原始物品数据重新判定并回写 */
+    var catBackfill = false;
+    function fixCategoryRecord(s) {
+      if (!s || s.catOverride || !s.rawItem || !EX.classifyItem) return false;
+      var nc = EX.classifyItem(s.rawItem);
+      if (nc && s.category !== nc) { s.category = nc; return true; }
+      return false;
+    }
+    state.sales.forEach(function (s) { if (fixCategoryRecord(s)) catBackfill = true; });
+    if (seasonBackfill || catBackfill) {
       try {
         var fresh = await store.get('sales');
         if (Array.isArray(fresh.sales)) {
           var fctx = leagueContext(fresh.sales, state.settings);
-          fresh.sales.forEach(function (s) { fixSeasonRecord(s, curSeason, fctx); });
+          fresh.sales.forEach(function (s) { fixSeasonRecord(s, curSeason, fctx); fixCategoryRecord(s); });
           state.sales = fresh.sales;
         }
         await store.set({ sales: state.sales });
@@ -1398,7 +1407,8 @@
   }
 
   function coreStatHtml(s) {
-    var coarse = s.category || (EX.classifyItem ? EX.classifyItem(s.rawItem || s) : '');
+    var coarse = EX.classifyItem ? EX.classifyItem(s.rawItem || s) : '';
+    if ((!coarse || coarse === '其他') && s.category) coarse = s.category;
     var res = null;
     if (coarse === '武器') res = coreWeaponStat(s, corePropMap(s));
     else if (coarse === '防具') res = coreArmourStat(s, corePropMap(s));

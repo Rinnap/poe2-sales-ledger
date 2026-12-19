@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PoE2 售出账本 (Sales Ledger)",
-  "version": "1.13.0",
+  "version": "1.13.1",
   "description": "自动抓取 PoE2 官方交易 History（国际服 & 腾讯国服）的售出记录，按赛季与类型分类整理成本地账本；支持筛选统计、手动补录、词条分类视图、完整词缀/符文/技能详情（装备词条标注 T 级等阶与前后缀/词缀名）、词条中英文切换（中文界面译成中文、英文界面显示/还原英文）、中英文界面切换与神圣石汇率换算；内置项目介绍与一键更新数据。",
   "minimum_chrome_version": "111",
   "permissions": [
