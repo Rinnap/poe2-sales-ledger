@@ -22,6 +22,7 @@
   var filters = { q: '', cat: '', cur: '', range: 'all', sort: 'time_desc', fmod: '', view: 'list', modCat: '', mq: '', season: '' };
   var currentDetailId = null;
   var tierReqId = null;
+  var tierPrefetchStarted = false;
   var seasonTagVisible = false;
   var filtersInitialized = false;
   var deletedIds = {};
@@ -583,6 +584,7 @@
       filters.season = curSeason;
     }
     renderAll();
+    prefetchTiers();
     maybeAutoRefresh();
   }
 
@@ -2024,6 +2026,15 @@
     return hasObj;
   }
 
+  function refreshSalesAfterEnrich() {
+    store.get('sales').then(function (data) {
+      if (Array.isArray(data.sales)) state.sales = data.sales;
+      affCache = {};
+      renderAll();
+      if (currentDetailId && !$('detailOverlay').classList.contains('hidden')) openDetail(currentDetailId);
+    }).catch(function () { /* ignore */ });
+  }
+
   function enrichDetailTiers(s) {
     if (!s || !needsTierEnrich(s)) return;
     var reqId = s.id;
@@ -2033,15 +2044,31 @@
       chrome.runtime.sendMessage({ type: 'enrichTiers', ids: [reqId] }, function (resp) {
         void chrome.runtime.lastError;
         if (tierReqId === reqId) tierReqId = null;
-        if (!resp || !resp.ok || !resp.updated) return;
-        store.get('sales').then(function (data) {
-          if (Array.isArray(data.sales)) state.sales = data.sales;
-          affCache = {};
-          renderAll();
-          if (currentDetailId === reqId && !$('detailOverlay').classList.contains('hidden')) openDetail(reqId);
-        }).catch(function () { /* ignore */ });
+        if (!resp || !resp.ok || !resp.updated) {
+          var hint = $('tipHint');
+          if (hint && currentDetailId === reqId) hint.textContent = '词缀等阶（T 级）暂时获取失败（网络或接口限制），重新打开详情可再试';
+          return;
+        }
+        refreshSalesAfterEnrich();
       });
     } catch (e) { tierReqId = null; }
+  }
+
+  /* 面板打开后先把最近 16 条缺 T 级的记录交给后台批量补全（每次 8 条），
+   * 打开详情时通常已带 T 级；整页生命周期内只自动尝试一次，失败不反复请求。 */
+  function prefetchTiers() {
+    if (tierPrefetchStarted) return;
+    tierPrefetchStarted = true;
+    var missing = state.sales.filter(function (s) { return needsTierEnrich(s); });
+    if (!missing.length) return;
+    missing.sort(function (a, b) { return (b.time || 0) - (a.time || 0); });
+    var ids = missing.slice(0, 16).map(function (s) { return s.id; });
+    try {
+      chrome.runtime.sendMessage({ type: 'enrichTiers', ids: ids }, function (resp) {
+        void chrome.runtime.lastError;
+        if (resp && resp.ok && resp.updated) refreshSalesAfterEnrich();
+      });
+    } catch (e) { /* ignore */ }
   }
 
   function openDetail(id) {
@@ -2146,7 +2173,9 @@
         dealHtml +
       '</div>' +
       tipHtml +
-      '<div class="tip-hint">鼠标悬停在词缀上可查看前缀/后缀、词缀名、等阶与词条分类</div>' +
+      '<div class="tip-hint" id="tipHint">' + (needsTierEnrich(s)
+        ? '正在从交易站补全词缀等阶（T 级：前缀/后缀），完成后自动刷新…'
+        : '鼠标悬停在词缀上可查看前缀/后缀、词缀名、等阶与词条分类') + '</div>' +
       socketedHtml +
       '<h4>交易信息</h4>' +
       metaStrip +
