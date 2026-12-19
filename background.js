@@ -1,5 +1,7 @@
-/* PoE2 售出账本 — Service Worker：合并存储、未读角标、消息路由 */
+/* PoE2 售出账本 — Service Worker：合并存储、未读角标、消息路由、词缀等阶补全 */
 'use strict';
+
+try { importScripts('extractor.js'); } catch (e) { /* 提取器不可用时仅跳过等阶合并 */ }
 
 var KEY_SALES = 'sales';
 var KEY_UNSEEN = 'unseenCount';
@@ -89,6 +91,7 @@ async function doIngest(msg) {
     if (rec && rec.id) map.set(rec.id, rec);
   }
   var added = 0;
+  var addedIds = [];
   var sales = Array.isArray(msg.sales) ? msg.sales : [];
   for (var j = 0; j < sales.length; j++) {
     var s = sales[j];
@@ -96,6 +99,7 @@ async function doIngest(msg) {
       s.season = curSeason;
       map.set(s.id, s);
       added++;
+      addedIds.push(s.id);
     }
   }
   var all = Array.from(map.values());
@@ -114,8 +118,142 @@ async function doIngest(msg) {
     await chrome.storage.local.set(patch);
     if (added > 0) setBadge(unseen);
   }
-  return { ok: true, added: added, migrated: migrated, total: map.size };
+  return { ok: true, added: added, migrated: migrated, total: map.size, addedIds: addedIds };
 }
+
+/* ---------- 词缀等阶（T 级）补全：按物品 ID 请求交易站 fetch 详情 ---------- */
+
+function originCandidates(s) {
+  var page = (s && typeof s.page === 'string') ? s.page : '';
+  var m = /^https?:\/\/([^\/]+)/i.exec(page);
+  var host = m ? m[1].toLowerCase() : '';
+  var list = [];
+  var allowed = host === 'poe.game.qq.com' || /(^|\.)pathofexile\.com$/.test(host) || /(^|\.)pathofexile2\.com$/.test(host);
+  if (allowed) list.push('https://' + host);
+  if (host !== 'poe.game.qq.com' && list.indexOf('https://www.pathofexile.com') === -1) list.push('https://www.pathofexile.com');
+  if (!list.length) list.push('https://www.pathofexile.com');
+  return list;
+}
+
+/* rawItem 的 explicitMods 等是否已经带 tier（P1 / S4…） */
+function hasTierInfo(raw) {
+  if (!raw || typeof raw !== 'object') return false;
+  var keys = Object.keys(raw);
+  for (var i = 0; i < keys.length; i++) {
+    if (!/Mods$/.test(keys[i]) || !Array.isArray(raw[keys[i]])) continue;
+    var arr = raw[keys[i]];
+    for (var j = 0; j < arr.length; j++) {
+      var x = arr[j];
+      if (x && typeof x === 'object' && Array.isArray(x.mods)) {
+        for (var q = 0; q < x.mods.length; q++) {
+          if (x.mods[q] && x.mods[q].tier != null) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function needsTierInfo(s) {
+  if (!s || !s.rawItem || typeof s.rawItem !== 'object') return false;
+  if (typeof s.rawItem.id !== 'string' || !s.rawItem.id) return false;
+  if (s.tierTriedAt) return false;      // 已尝试过（成功或接口没给词缀），不重复请求
+  if (hasTierInfo(s.rawItem)) return false;
+  var keys = ['explicitMods', 'desecratedMods', 'fracturedMods', 'enchantMods'];
+  for (var i = 0; i < keys.length; i++) {
+    var arr = s.rawItem[keys[i]];
+    if (!Array.isArray(arr)) continue;
+    for (var j = 0; j < arr.length; j++) {
+      if (arr[j] && typeof arr[j] === 'object' && (arr[j].description || arr[j].text || arr[j].mod)) return true;
+    }
+  }
+  return false;
+}
+
+async function fetchTradeDetails(origin, ids) {
+  var url = origin + '/api/trade2/fetch/' + ids.map(encodeURIComponent).join(',');
+  var res = await fetch(url, { headers: { 'Accept': 'application/json' }, cache: 'no-store' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  var json = await res.json();
+  if (!json || !Array.isArray(json.result)) throw new Error('bad response');
+  return json.result;
+}
+
+async function doEnrichTiers(msg) {
+  var wanted = (msg && Array.isArray(msg.ids)) ? msg.ids.map(String) : [];
+  var data = await chrome.storage.local.get([KEY_SALES]);
+  var sales = Array.isArray(data[KEY_SALES]) ? data[KEY_SALES] : [];
+  var targets = sales.filter(function (s) {
+    if (!s || (wanted.length && wanted.indexOf(s.id) === -1)) return false;
+    return needsTierInfo(s);
+  });
+  if (!targets.length) return { ok: true, updated: 0, checked: 0, matched: 0 };
+
+  var details = {};   // itemId -> 详情 item
+  var attempted = {}; // saleId -> 1（请求成功返回，无论接口是否给出 tier）
+  var groups = {};
+  targets.forEach(function (s) {
+    var origin = originCandidates(s)[0];
+    (groups[origin] = groups[origin] || []).push(s);
+  });
+  var origins = Object.keys(groups);
+  var lastErr = '';
+  for (var gi = 0; gi < origins.length; gi++) {
+    var origin = origins[gi];
+    var list = groups[origin];
+    for (var i = 0; i < list.length; i += 8) {
+      var batch = list.slice(i, i + 8);
+      var ids = batch.map(function (s) { return s.rawItem.id; });
+      var got = null;
+      var cands = [origin];
+      if (origin !== 'https://www.pathofexile.com' && origin !== 'https://poe.game.qq.com') cands.push('https://www.pathofexile.com');
+      for (var ci = 0; ci < cands.length && !got; ci++) {
+        try { got = await fetchTradeDetails(cands[ci], ids); }
+        catch (e) { lastErr = String(e && e.message || e); }
+      }
+      if (!got) continue; // 整批请求失败：不标记已尝试，下次打开详情还可重试
+      got.forEach(function (r) {
+        if (!r || !r.item) return;
+        var key = String(r.id || r.item.id || '');
+        if (key) details[key] = r.item;
+      });
+      batch.forEach(function (s) { attempted[s.id] = 1; });
+    }
+  }
+
+  var patch = {};
+  var EX = (typeof LedgerExtract !== 'undefined') ? LedgerExtract : null;
+  targets.forEach(function (s) {
+    if (!attempted[s.id]) return;
+    var it = details[s.rawItem.id];
+    var raw = JSON.parse(JSON.stringify(s.rawItem));
+    var n = 0;
+    if (it && EX && EX.mergeModTiers) n = EX.mergeModTiers(raw, it);
+    patch[s.id] = { rawItem: raw, tierTriedAt: Date.now(), tierOk: n > 0 };
+  });
+  var checked = Object.keys(patch).length;
+  if (!checked) return { ok: false, error: lastErr || 'network error', updated: 0, checked: 0 };
+
+  var matched = 0;
+  Object.keys(patch).forEach(function (k) { if (patch[k].tierOk) matched++; });
+
+  /* 合并回最新存储，避免覆盖请求期间新抓到的记录 */
+  var fresh = await chrome.storage.local.get([KEY_SALES]);
+  var cur = Array.isArray(fresh[KEY_SALES]) ? fresh[KEY_SALES] : [];
+  var updated = 0;
+  cur.forEach(function (s) {
+    var p = s && patch[s.id];
+    if (!p) return;
+    s.rawItem = p.rawItem;
+    s.tierTriedAt = p.tierTriedAt;
+    s.tierOk = p.tierOk;
+    updated++;
+  });
+  if (updated) await chrome.storage.local.set({ sales: cur });
+  return { ok: true, updated: updated, checked: checked, matched: matched, error: lastErr || undefined };
+}
+
+var enrichChain = Promise.resolve();
 
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   if (!msg || typeof msg !== 'object') return;
@@ -123,6 +261,24 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   if (msg.type === 'ingest') {
     ingestChain = ingestChain.then(function () {
       return doIngest(msg);
+    }).then(function (resp) {
+      sendResponse(resp);
+      /* 新入账的记录后台补全 T 级（不阻塞入库提示） */
+      if (resp && resp.ok && resp.addedIds && resp.addedIds.length) {
+        var ids = resp.addedIds.slice(0, 80);
+        enrichChain = enrichChain.then(function () {
+          return doEnrichTiers({ ids: ids });
+        }).catch(function () { /* ignore */ });
+      }
+    }, function (e) {
+      sendResponse({ ok: false, error: String(e && e.message || e) });
+    });
+    return true;
+  }
+
+  if (msg.type === 'enrichTiers') {
+    enrichChain = enrichChain.then(function () {
+      return doEnrichTiers(msg);
     }).then(function (resp) {
       sendResponse(resp);
     }, function (e) {

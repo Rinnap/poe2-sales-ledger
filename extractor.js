@@ -1042,16 +1042,59 @@
     return typeof d === 'string' ? d : '';
   }
 
-  function modList(arr) {
+  /* 交易接口词缀对象里的 mods[].tier（如 P1=前缀 1 阶、S4=后缀 4 阶） */
+  function tierFromMods(mods) {
+    if (!Array.isArray(mods)) return null;
+    for (var i = 0; i < mods.length; i++) {
+      var m = mods[i];
+      if (!isObj(m)) continue;
+      var t = m.tier != null ? String(m.tier).trim() : '';
+      if (!t) continue;
+      var mm = /^([A-Za-z]*)\s*(\d+)$/.exec(t);
+      if (!mm) continue;
+      var letter = (mm[1] || '').toUpperCase();
+      var pos = letter.indexOf('P') === 0 ? 'prefix' : (letter.indexOf('S') === 0 ? 'suffix' : '');
+      var out = { tier: parseInt(mm[2], 10), raw: t };
+      if (pos) out.pos = pos;
+      if (typeof m.name === 'string' && m.name.trim()) out.name = m.name.trim();
+      if (m.level != null && isFinite(Number(m.level))) out.level = Number(m.level);
+      return out;
+    }
+    return null;
+  }
+
+  function entryFlagPos(flags) {
+    if (!isObj(flags)) return '';
+    if (flags.desecrated) return 'desecrated';
+    if (flags.forgemarked || flags.fractured) return 'fractured';
+    if (flags.crafted) return 'crafted';
+    return '';
+  }
+
+  /* 每个原始词缀条目的自描述信息：来源（亵渎/分裂/工艺）+ 等阶 + 前缀/后缀 + 词缀名 */
+  function modEntryMeta(x) {
+    if (!isObj(x)) return null;
+    var meta = { flagPos: entryFlagPos(x.flags), pos: '', tier: null, name: '' };
+    var t = tierFromMods(x.mods);
+    if (t) {
+      meta.tier = t.tier;
+      if (t.pos) meta.pos = t.pos;
+      if (t.name) meta.name = t.name;
+    }
+    return meta;
+  }
+
+  function modList(arr, metaOut) {
     if (!Array.isArray(arr)) return [];
     var out = [];
     for (var i = 0; i < arr.length; i++) {
       var x = arr[i];
       var raw = modEntryText(x);
       if (!raw) continue;
+      var em = modEntryMeta(x);
       if (isObj(x)) {
         var hd = flagHeader(x.flags);
-        if (hd) out.push(hd);
+        if (hd) { out.push(hd); if (metaOut) metaOut.push(null); }
       }
       var parts = String(raw).split(/\r?\n/);
       var merged = [];
@@ -1065,9 +1108,26 @@
           merged.push(line);
         }
       }
-      for (var k2 = 0; k2 < merged.length; k2++) out.push(merged[k2]);
+      for (var k2 = 0; k2 < merged.length; k2++) {
+        out.push(merged[k2]);
+        if (metaOut) metaOut.push(em);
+      }
     }
     return out;
+  }
+
+  /* 与 collectMods 同顺序的逐行元信息（每条原始词缀条目 → 该条目所有输出行共用一份 meta） */
+  function collectModsMeta(item) {
+    var meta = {};
+    if (!isObj(item)) return meta;
+    Object.keys(item).forEach(function (k) {
+      if (/Mods$/.test(k) && Array.isArray(item[k]) && item[k].length) {
+        var arr = [];
+        modList(item[k], arr);
+        if (arr.length) meta[k] = arr;
+      }
+    });
+    return meta;
   }
 
   function collectMods(item) {
@@ -1325,6 +1385,7 @@
     if (!isObj(rec)) return [];
     var mods = recordMods(rec);
     if (!Object.keys(mods).length) return [];
+    var metaMap = rec.rawItem ? collectModsMeta(rec.rawItem) : {};
 
     var keyList = [];
     Object.keys(MOD_KINDS).forEach(function (k) { if (Array.isArray(mods[k])) keyList.push(k); });
@@ -1334,12 +1395,25 @@
     keyList.forEach(function (key) {
       var meta = MOD_KINDS[key] || { key: key, label: key };
       var cur = null;
-      mods[key].forEach(function (raw) {
+      mods[key].forEach(function (raw, idx) {
         if (typeof raw !== 'string') return;
         var line = raw.replace(/\s+/g, ' ').trim();
         if (!line) return;
         if (/^\{.*\}$/.test(line)) { cur = parseModHeader(line); return; }
-        var pos = cur ? cur.pos : (meta.key === 'explicit' ? '' : meta.key);
+        var em = (metaMap[key] && metaMap[key][idx]) || null;
+        var pos, name, tier, tags;
+        if (em) {
+          /* 接口对象词缀：每条自带来源/前后缀/等阶，不沿用上一条的头部，避免来源串到后续词缀 */
+          pos = em.flagPos || em.pos || (meta.key === 'explicit' ? '' : meta.key);
+          name = em.name || '';
+          tier = em.tier != null ? em.tier : null;
+          tags = [];
+        } else {
+          pos = cur ? cur.pos : (meta.key === 'explicit' ? '' : meta.key);
+          name = cur ? cur.name : '';
+          tier = cur && cur.tier != null ? cur.tier : null;
+          tags = cur ? cur.tags.slice() : [];
+        }
         var pm = POS_META[pos] || POS_META[''];
         var aff = {
           kind: meta.key,
@@ -1348,9 +1422,9 @@
           posLabel: pm.label,
           badge: pm.badge,
           cls: pm.cls,
-          name: cur ? cur.name : '',
-          tier: cur && cur.tier != null ? cur.tier : null,
-          tags: cur ? cur.tags.slice() : [],
+          name: name,
+          tier: tier,
+          tags: tags,
           text: line,
           zh: modZh(line)
         };
@@ -1360,6 +1434,51 @@
       });
     });
     return out;
+  }
+
+  function normModText(s) {
+    return cleanMarkup(String(s == null ? '' : s)).replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  /* 把交易站 fetch 详情里词缀的 mods（tier/name/level）合并回已保存的 rawItem，按文本/下标对齐 */
+  function mergeModTiers(rawItem, detailItem) {
+    if (!isObj(rawItem) || !isObj(detailItem)) return 0;
+    var merged = 0;
+    var keys = {};
+    Object.keys(rawItem).forEach(function (k) { if (/Mods$/.test(k) && Array.isArray(rawItem[k])) keys[k] = 1; });
+    Object.keys(keys).forEach(function (k) {
+      var src = rawItem[k];
+      var det = detailItem[k];
+      if (!Array.isArray(det) || !det.length) return;
+      var used = [];
+      src.forEach(function (x, i) {
+        if (!isObj(x)) return;
+        if (tierFromMods(x.mods)) return;
+        var want = normModText(modEntryText(x));
+        var pick = -1;
+        /* 1) 同下标且同文本 2) 任意位置同文本 3) 数组等长时退化按同下标 */
+        if (det[i] && isObj(det[i]) && !used[i] && (!want || normModText(modEntryText(det[i])) === want)) pick = i;
+        if (pick === -1 && want) {
+          for (var j = 0; j < det.length; j++) {
+            if (used[j] || !isObj(det[j])) continue;
+            if (normModText(modEntryText(det[j])) === want) { pick = j; break; }
+          }
+        }
+        if (pick === -1 && det[i] && isObj(det[i]) && !used[i] && src.length === det.length) pick = i;
+        if (pick === -1) return;
+        used[pick] = 1;
+        var d = det[pick];
+        var t = tierFromMods(d.mods);
+        if (!t) return;
+        var compact = { tier: t.raw };
+        if (t.name) compact.name = t.name;
+        if (t.level != null) compact.level = t.level;
+        x.mods = [compact];
+        if (!isObj(x.flags) && isObj(d.flags)) x.flags = d.flags;
+        merged++;
+      });
+    });
+    return merged;
   }
 
   function fmtProps(props) {
@@ -1840,6 +1959,8 @@
     classifyModText: classifyModText,
     parseModHeader: parseModHeader,
     parseAffixes: parseAffixes,
+    tierFromMods: tierFromMods,
+    mergeModTiers: mergeModTiers,
     parseNinjaRates: parseNinjaRates,
     pickNinjaLeague: pickNinjaLeague
   };

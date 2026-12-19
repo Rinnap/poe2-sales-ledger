@@ -21,6 +21,7 @@
   };
   var filters = { q: '', cat: '', cur: '', range: 'all', sort: 'time_desc', fmod: '', view: 'list', modCat: '', mq: '', season: '' };
   var currentDetailId = null;
+  var tierReqId = null;
   var seasonTagVisible = false;
   var filtersInitialized = false;
   var deletedIds = {};
@@ -1912,15 +1913,15 @@
   }
 
   var TIP_POS = {
-    'pos-imp': ['tip-imp', '固有'],
-    'pos-pre': ['', '前缀'],
-    'pos-suf': ['', '后缀'],
-    'pos-rune': ['tip-rune', '符文'],
-    'pos-ench': ['tip-ench', '附魔'],
-    'pos-desec': ['tip-desec', '亵渎'],
-    'pos-frac': ['tip-frac', '分裂'],
-    'pos-craft': ['tip-craft', '工艺'],
-    'pos-unk': ['', '']
+    'pos-imp': ['tip-imp', '固有', 'Implicit'],
+    'pos-pre': ['', '前缀', 'Prefix'],
+    'pos-suf': ['', '后缀', 'Suffix'],
+    'pos-rune': ['tip-rune', '符文', 'Rune'],
+    'pos-ench': ['tip-ench', '附魔', 'Enchant'],
+    'pos-desec': ['tip-desec', '亵渎', 'Desecrated'],
+    'pos-frac': ['tip-frac', '分裂', 'Fractured'],
+    'pos-craft': ['tip-craft', '工艺', 'Crafted'],
+    'pos-unk': ['', '', '']
   };
 
   function tipModsHtml(s) {
@@ -1932,8 +1933,8 @@
     Object.keys(groups).forEach(function (k) { if (keys.indexOf(k) === -1) keys.push(k); });
     return keys.map(function (k, gi) {
       var lines = groups[k].map(function (a) {
-        var meta = TIP_POS[a.cls] || ['', ''];
-        var tagTxt = meta[1] || '';
+        var meta = TIP_POS[a.cls] || ['', '', ''];
+        var tagTxt = (isEnLang() ? meta[2] : meta[1]) || '';
         if (a.tier != null) tagTxt = (tagTxt ? tagTxt + ' ' : '') + 'T' + a.tier;
         var title = [a.posLabel || '', a.name || '', a.tier != null ? 'T' + a.tier : '', (a.tags || []).map(tagLocal).join(' / '), (a.cats || []).map(function (c) { return EX.modCat(c).label; }).join(' / ')].filter(Boolean).join(' · ');
         return '<div class="tmod ' + meta[0] + '" title="' + esc(title) + '">' +
@@ -1984,6 +1985,53 @@
         .replace(/等级\s*/g, 'Level ')
         .replace(/\s+/g, ' ').trim();
     });
+  }
+
+  /* ---------- 打开详情时按物品 ID 向后台补全词缀 T 级 ---------- */
+
+  function needsTierEnrich(s) {
+    var raw = s && s.rawItem;
+    if (!raw || typeof raw !== 'object') return false;
+    if (typeof raw.id !== 'string' || !raw.id) return false;
+    if (s.tierTriedAt) return false;           // 后台已尝试过（成功或接口无 tier），不重复请求
+    var keys = ['explicitMods', 'desecratedMods', 'fracturedMods', 'enchantMods'];
+    var hasObj = false;
+    for (var i = 0; i < keys.length; i++) {
+      var arr = raw[keys[i]];
+      if (!Array.isArray(arr)) continue;
+      for (var j = 0; j < arr.length; j++) {
+        var x = arr[j];
+        if (!x || typeof x !== 'object') continue;
+        if (!(x.description || x.text || x.mod)) continue;
+        hasObj = true;
+        if (Array.isArray(x.mods)) {
+          for (var q = 0; q < x.mods.length; q++) {
+            if (x.mods[q] && x.mods[q].tier != null) return false;
+          }
+        }
+      }
+    }
+    return hasObj;
+  }
+
+  function enrichDetailTiers(s) {
+    if (!s || !needsTierEnrich(s)) return;
+    var reqId = s.id;
+    if (tierReqId === reqId) return;
+    tierReqId = reqId;
+    try {
+      chrome.runtime.sendMessage({ type: 'enrichTiers', ids: [reqId] }, function (resp) {
+        void chrome.runtime.lastError;
+        if (tierReqId === reqId) tierReqId = null;
+        if (!resp || !resp.ok || !resp.updated) return;
+        store.get('sales').then(function (data) {
+          if (Array.isArray(data.sales)) state.sales = data.sales;
+          affCache = {};
+          renderAll();
+          if (currentDetailId === reqId && !$('detailOverlay').classList.contains('hidden')) openDetail(reqId);
+        }).catch(function () { /* ignore */ });
+      });
+    } catch (e) { tierReqId = null; }
   }
 
   function openDetail(id) {
@@ -2129,6 +2177,8 @@
         fallbackCopy(txt); done();
       }
     });
+    /* 旧记录没有 T 级数据：打开详情时自动拉取交易站详情补全并重绘 */
+    enrichDetailTiers(s);
   }
 
   function fallbackCopy(txt) {
