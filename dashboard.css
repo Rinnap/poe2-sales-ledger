@@ -553,9 +553,9 @@ th.sortable.sorted{color:#fff}
   font-size:10.5px;line-height:1.55;color:#8f84ad;white-space:nowrap;flex:0 0 auto;
 }
 .tmod.tip-imp{color:#9fb0ff}
-/* 符文词条只作辅助词条，颜色比主词缀暗一档，避免抢视线 */
-.tmod.tip-rune{color:#b98f66}
-.tmod.tip-rune .tnum{color:#dcc0a0;text-shadow:none}
+/* 符文词条颜色与工艺词条一致（灰蓝正文 + 淡米色数值） */
+.tmod.tip-rune{color:#86b4d6}
+.tmod.tip-rune .tnum{color:#eadfce;text-shadow:none}
 .tmod.tip-ench{color:#7fe0c3}
 /* 亵渎改为绿色；亵渎 / 破裂 / 工艺 三类来源词条整体压暗一档，不抢主词缀视线 */
 .tmod.tip-desec{color:#7fb98a}
