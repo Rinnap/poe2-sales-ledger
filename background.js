@@ -172,7 +172,7 @@ function needsTierInfo(s) {
 
 async function fetchTradeDetails(origin, ids) {
   var url = origin + '/api/trade2/fetch/' + ids.map(encodeURIComponent).join(',');
-  var res = await fetch(url, { headers: { 'Accept': 'application/json' }, cache: 'no-store' });
+  var res = await fetch(url, { headers: { 'Accept': 'application/json' }, cache: 'no-store', credentials: 'include' });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   var json = await res.json();
   if (!json || !Array.isArray(json.result)) throw new Error('bad response');
