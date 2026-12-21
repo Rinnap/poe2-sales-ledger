@@ -121,6 +121,19 @@ thead th{
   text-align:left;font-weight:600;color:var(--muted);font-size:12px;letter-spacing:.4px;
   padding:9px 10px;border-bottom:1px solid var(--line);background:#1a1529;white-space:nowrap;
 }
+thead th.cat-th{padding:5px 8px}
+.th-select{
+  appearance:none;-webkit-appearance:none;-moz-appearance:none;
+  width:100%;max-width:122px;background-color:#151024;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M0 0l5 6 5-6z' fill='%23a99cc9'/></svg>");
+  background-repeat:no-repeat;background-position:right 7px center;background-size:8px 5px;
+  border:1px solid var(--line);color:#cfc6e6;border-radius:6px;
+  padding:4px 20px 4px 8px;font-size:12px;font-weight:600;letter-spacing:.2px;font-family:inherit;
+  line-height:1.35;cursor:pointer;outline:none;vertical-align:middle;
+}
+.th-select:hover,.th-select:focus{border-color:var(--accent);color:#fff}
+.th-select.active{border-color:#8b5cf6;color:#fff;background-color:#241c3e;box-shadow:0 0 0 1px rgba(139,92,246,.28)}
+.th-select option{background:#151024;color:var(--text)}
 tbody td{padding:9px 10px;border-bottom:1px solid #251e3b;vertical-align:middle}
 tbody tr:hover{background:#231c3b}
 tbody tr{cursor:pointer}
@@ -166,6 +179,11 @@ tbody tr{cursor:pointer}
 .chip.rar-unique{color:#ff9b4d;border-color:#8f4a15}
 .chip.src{color:#9be7b4;border-color:#2f6a48}
 .chip.src.manual{color:#ffd58a;border-color:#7a5a1e}
+.chip.cat-tag{
+  font-family:inherit;cursor:pointer;transition:border-color .12s,color .12s,background .12s,box-shadow .12s;
+}
+.chip.cat-tag:hover{border-color:var(--accent);color:#fff;background:#2a2147}
+.chip.cat-tag.on{border-color:#a878ff;color:#fff;background:#2f2452;box-shadow:0 0 0 1px rgba(168,120,255,.35)}
 .price-cell{font-weight:600;color:var(--gold);white-space:nowrap}
 .price-cell.ex{font-weight:400;font-size:11px;color:var(--muted)}
 .price-main{display:inline-flex;align-items:center;gap:5px}
@@ -283,6 +301,11 @@ footer{color:var(--muted);font-size:12px;line-height:1.7;margin-top:18px;padding
 .mcat.lg{font-size:12px;padding:2px 10px}
 .row-mcats{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px;align-items:center}
 .mcat-more{font-size:10px;color:var(--muted)}
+.row-mcats .mtier{
+  font-size:9.5px;font-weight:700;line-height:1.5;color:#ffd98a;background:#3a2c12;
+  border:1px solid #7a611e;border-radius:4px;padding:0 3px;letter-spacing:.2px;
+}
+.row-mcats .mcat.sm{gap:4px}
 .mnum{color:var(--gold);font-weight:600}
 
 /* ---------- mods view ---------- */

@@ -499,6 +499,75 @@
     return 'color:' + color + ';border-color:' + color + '66;background:' + color + '1f';
   }
 
+  function catLabelLocal(key) {
+    var m = (key && typeof key === 'object') ? key : EX.modCat(key);
+    var lbl = m.label || '';
+    if (isEnLang() && I18N && I18N.text) lbl = I18N.text(lbl);
+    return lbl;
+  }
+
+  function tierList(arr) {
+    var seen = {}, out = [];
+    (arr || []).forEach(function (v) {
+      if (v == null || v === '' || !isFinite(Number(v))) return;
+      var n = Math.round(Number(v));
+      if (!seen[n]) { seen[n] = 1; out.push(n); }
+    });
+    out.sort(function (a, b) { return a - b; });
+    return out;
+  }
+
+  /* 首页列表「物品」下的详细词条分类标签：每类标注对应词缀的 T 级（多条以 · 分隔），悬停看该类的具体词缀 */
+  function rowModCatsHtml(af) {
+    if (!af || !af.cats || !af.cats.length) return '';
+    var byCat = {};
+    af.affixes.forEach(function (a) {
+      if (a.tier == null) return;
+      (a.cats || []).forEach(function (k) { (byCat[k] = byCat[k] || []).push(a.tier); });
+    });
+    function catTitle(k, label) {
+      var list = af.affixes.filter(function (a) { return (a.cats || []).indexOf(k) !== -1; });
+      if (!list.length) return label;
+      var parts = list.map(function (a) {
+        return (a.tier != null ? 'T' + a.tier + ' ' : '') + modTextLocal(a);
+      });
+      return label + '：' + parts.join(' ｜ ');
+    }
+    var showCats = af.cats.slice(0, 3);
+    var restCats = af.cats.length - showCats.length;
+    var html = showCats.map(function (c) {
+      var m = EX.modCat(c.key);
+      var label = catLabelLocal(m);
+      var ts = tierList(byCat[c.key]);
+      var tierHtml = ts.length ? '<span class="mtier">' + ts.map(function (n) { return 'T' + n; }).join('·') + '</span>' : '';
+      return '<span class="mcat sm" data-no-i18n title="' + esc(catTitle(c.key, label)) + '" style="' + mcatStyle(m.color) + '">' +
+        esc(label) + tierHtml + '</span>';
+    }).join('');
+    if (restCats > 0) {
+      var restTitle = af.cats.slice(3).map(function (c) {
+        var ts = tierList(byCat[c.key]);
+        return catLabelLocal(c.key) + (ts.length ? ' ' + ts.map(function (n) { return 'T' + n; }).join('·') : '');
+      }).join(' ｜ ');
+      html += '<span class="mcat-more" data-no-i18n title="' + esc(restTitle) + '">+' + restCats + '</span>';
+    }
+    return '<div class="row-mcats">' + html + '</div>';
+  }
+
+  /* 把分类筛选统一收口：更新 #fcat 表头下拉、环形图选中态与列表 */
+  function setCatFilter(val, toggle) {
+    val = val || '';
+    if (toggle && filters.cat === val) val = '';
+    filters.cat = val;
+    var fc = $('fcat');
+    if (fc) {
+      fc.value = val;
+      if (fc.value !== val) { fc.value = ''; filters.cat = ''; }
+      fc.classList.toggle('active', !!filters.cat);
+    }
+    renderCatBars();
+    renderTable();
+  }
+
   function mcatChip(key, extra) {
     var m = EX.modCat(key);
     return '<span class="mcat' + (extra ? ' ' + extra : '') + '" style="' + mcatStyle(m.color) + '">' + esc(m.label) + '</span>';
@@ -807,6 +876,7 @@
     }).join('');
     fc.value = cats.indexOf(curVal) !== -1 ? curVal : '';
     filters.cat = fc.value;
+    fc.classList.toggle('active', !!filters.cat);
 
     var curs = {};
     scoped.forEach(function (s) {
@@ -1082,10 +1152,7 @@
       if (!t) return;
       var k = t.getAttribute('data-cat');
       if (!k) return;
-      filters.cat = (filters.cat === k) ? '' : k;
-      if ($('fcat')) $('fcat').value = filters.cat;
-      renderCatBars();
-      renderTable();
+      setCatFilter(k, true);
     };
   }
 
@@ -1433,15 +1500,8 @@
     var sub = (s.name && s.typeLine && s.name !== s.typeLine) ? s.typeLine : (s.baseType || '');
     var ex = exOf(s);
     var af = affOf(s);
-    var mcHtml = '';
-    if (af.cats.length) {
-      var showCats = af.cats.slice(0, 3);
-      var restCats = af.cats.length - showCats.length;
-      mcHtml = '<div class="row-mcats">' + showCats.map(function (c) {
-        var m = EX.modCat(c.key);
-        return '<span class="mcat sm" style="' + mcatStyle(m.color) + '">' + esc(m.label) + '</span>';
-      }).join('') + (restCats > 0 ? '<span class="mcat-more">+' + restCats + '</span>' : '') + '</div>';
-    }
+    var mcHtml = rowModCatsHtml(af);
+    var catTxt = effCat(s);
     return '<tr data-id="' + esc(s.id) + '">' +
       '<td class="time-cell' + (s.time ? '' : ' unknown') + '">' + (s.time ? esc(fmtTime(s.time)) : '未知时间') +
         (seasonTagVisible ? '<div class="row-season">' + esc(seasonLabel(seasonOf(s))) + '</div>' : '') +
@@ -1451,7 +1511,7 @@
         '<div class="item-type">' + esc(sub) + ' ' + (s.rarity ? '<span class="chip ' + rarityClass(s.rarity) + '">' + esc(s.rarity) + '</span>' : '') + '</div>' +
         mcHtml +
       '</div></div></td>' +
-      '<td><span class="chip">' + esc(effCat(s)) + '</span></td>' +
+      '<td><button type="button" class="chip cat-tag' + (filters.cat === catTxt ? ' on' : '') + '" data-cat-filter="' + esc(catTxt) + '" title="点击按此分类筛选">' + esc(catTxt) + '</button></td>' +
       '<td class="core-cell">' + coreStatHtml(s) + '</td>' +
       '<td><div class="price-cell price-main">' + currIconHtml(s.price && s.price.currency) + '<span>' + esc(EX.fmtPrice(s.price)) + '</span></div>' + (ex != null && EX.normCurrency((s.price && s.price.currency) || '') !== 'divine' ? '<div class="price-cell ex">≈ ' + esc(fmtDivFromEx(ex)) + ' 神圣石</div>' : '') + '</td>' +
       '<td><span class="chip src' + (s.source === 'manual' ? ' manual' : '') + '">' + (s.source === 'manual' ? '手动' : '自动') + '</span></td>' +
@@ -2027,7 +2087,7 @@
   }
 
   function refreshSalesAfterEnrich() {
-    store.get('sales').then(function (data) {
+    return store.get('sales').then(function (data) {
       if (Array.isArray(data.sales)) state.sales = data.sales;
       affCache = {};
       renderAll();
@@ -2054,21 +2114,38 @@
     } catch (e) { tierReqId = null; }
   }
 
-  /* 面板打开后先把最近 16 条缺 T 级的记录交给后台批量补全（每次 8 条），
-   * 打开详情时通常已带 T 级；整页生命周期内只自动尝试一次，失败不反复请求。 */
-  function prefetchTiers() {
-    if (tierPrefetchStarted) return;
-    tierPrefetchStarted = true;
+  /* 面板打开后自动分批把缺少词缀 T 级的记录交给后台补全（每批 24 个，后台再按 8 个请求），
+   * 列表的装备详情与详情弹窗就能直接显示 T 级；每批完成后刷新页面继续下一批，整页生命周期只自动跑一轮，
+   * 请求失败/接口无等阶时停止，不反复重试。 */
+  var prefetchRunning = false;
+  var PREFETCH_BATCH = 24;
+  var PREFETCH_GAP = 400;
+
+  function runTierPrefetch() {
+    if (prefetchRunning) return;
     var missing = state.sales.filter(function (s) { return needsTierEnrich(s); });
     if (!missing.length) return;
     missing.sort(function (a, b) { return (b.time || 0) - (a.time || 0); });
-    var ids = missing.slice(0, 16).map(function (s) { return s.id; });
+    var ids = missing.slice(0, PREFETCH_BATCH).map(function (s) { return s.id; });
+    prefetchRunning = true;
+    var done = function () { prefetchRunning = false; };
     try {
       chrome.runtime.sendMessage({ type: 'enrichTiers', ids: ids }, function (resp) {
         void chrome.runtime.lastError;
-        if (resp && resp.ok && resp.updated) refreshSalesAfterEnrich();
+        done();
+        if (!resp || !resp.ok || !resp.updated) return;
+        refreshSalesAfterEnrich().then(function () {
+          if (!state.sales.some(function (s) { return needsTierEnrich(s); })) return;
+          setTimeout(runTierPrefetch, PREFETCH_GAP);
+        });
       });
-    } catch (e) { /* ignore */ }
+    } catch (e) { done(); }
+  }
+
+  function prefetchTiers() {
+    if (tierPrefetchStarted) return;
+    tierPrefetchStarted = true;
+    runTierPrefetch();
   }
 
   function openDetail(id) {
@@ -2545,7 +2622,7 @@
         renderTable();
       }, 120);
     });
-    $('fcat').addEventListener('change', function () { filters.cat = this.value; renderCatBars(); renderTable(); });
+    $('fcat').addEventListener('change', function () { setCatFilter(this.value, false); });
     var cmode = $('catMode');
     if (cmode) cmode.addEventListener('click', function (ev) {
       var b = ev.target && ev.target.closest ? ev.target.closest('button[data-metric]') : null;
@@ -2605,6 +2682,11 @@
     });
 
     $('tbody').addEventListener('click', function (ev) {
+      var tag = ev.target.closest ? ev.target.closest('[data-cat-filter]') : null;
+      if (tag) {
+        setCatFilter(tag.getAttribute('data-cat-filter') || '', true);
+        return;
+      }
       var tr = ev.target.closest ? ev.target.closest('tr[data-id]') : null;
       if (tr) openDetail(tr.getAttribute('data-id'));
     });
