@@ -548,9 +548,9 @@ th.sortable.sorted{color:#fff}
 }
 .tmod-text{word-break:break-word}
 .tnum{color:#fff;font-weight:700;text-shadow:0 0 7px rgba(255,255,255,.22)}
+/* T 级标签（前缀 T1 / 工艺后缀 T2 等）统一为无底无框的朴素小字，不再按来源或等阶上特殊颜色 */
 .tmod-meta{
-  font-size:10.5px;line-height:1.55;color:#8f84ad;background:#1b1630;
-  border:1px solid #32294e;border-radius:4px;padding:0 4px;white-space:nowrap;flex:0 0 auto;
+  font-size:10.5px;line-height:1.55;color:#8f84ad;white-space:nowrap;flex:0 0 auto;
 }
 .tmod.tip-imp{color:#9fb0ff}
 /* 符文词条只作辅助词条，颜色比主词缀暗一档，避免抢视线 */
@@ -562,14 +562,8 @@ th.sortable.sorted{color:#fff}
 .tmod.tip-frac{color:#c2a35c}
 .tmod.tip-craft{color:#86b4d6}
 .tmod.tip-desec .tnum,.tmod.tip-frac .tnum,.tmod.tip-craft .tnum{color:#eadfce;text-shadow:none}
-.tmod.tip-imp .tmod-meta{color:#9fb0ff;border-color:#3b4a80;background:#171d33}
-.tmod.tip-rune .tmod-meta{color:#a38264;border-color:#4a3826;background:#1c140e}
-.tmod.tip-desec .tmod-meta{color:#7fb98a;border-color:#3c6647;background:#14231a}
-.tmod.tip-frac .tmod-meta{color:#c2a35c;border-color:#665427;background:#241e10}
-.tmod.tip-craft .tmod-meta{color:#86b4d6;border-color:#2e506c;background:#131f2c}
-.tmod.tip-ench .tmod-meta{color:#7fe0c3;border-color:#2d6a60;background:#122a25}
-/* 主词缀 T1 的「前缀 T1 / 后缀 T1」标签：仅字体改为较亮的金色，不加发光与加粗 */
-.tmod .tmod-meta.t1{color:#ffd75e}
+/* T1 词条：只把词条内的数字标成亮金色（不发光不加粗，其余文字与背景保持词条本身颜色） */
+.tmod.tmod-t1 .tmod-text .tnum{color:#ffd75e;text-shadow:none}
 .tip-descr{font-size:12.5px;color:#b9aed6;line-height:1.68}
 .tip-flavour{font-size:12.5px;color:#8d7fb0;font-style:italic;line-height:1.68;margin-top:5px}
 .tip-nomods{font-size:12.5px;color:#a99cc9;line-height:1.68;text-align:center}
