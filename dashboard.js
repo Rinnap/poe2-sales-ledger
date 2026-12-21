@@ -2021,9 +2021,11 @@
         var tagTxt = (isEnLang() ? (a.tagEn || a.posLabelEn) : (a.tagZh || a.posLabel)) || '';
         if (a.tier != null) tagTxt = (tagTxt ? tagTxt + ' ' : '') + 'T' + a.tier;
         var title = [affixLabel(a), a.name || '', a.tier != null ? 'T' + a.tier : '', (a.tags || []).map(tagLocal).join(' / '), (a.cats || []).map(function (c) { return EX.modCat(c).label; }).join(' / ')].filter(Boolean).join(' · ');
+        /* 主词缀里的 T1 标签高亮；符文词条属于辅助词条，不做高亮 */
+        var metaCls = 'tmod-meta' + ((a.cls !== 'pos-rune' && a.tier != null && Number(a.tier) === 1) ? ' t1' : '');
         return '<div class="tmod ' + styleCls + '" title="' + esc(title) + '">' +
           '<span class="tmod-text" title="' + esc(modTitleLocal(a)) + '">' + tipValueHtml(modTextLocal(a)) + '</span>' +
-          (tagTxt ? '<span class="tmod-meta">' + esc(tagTxt) + '</span>' : '') +
+          (tagTxt ? '<span class="' + metaCls + '">' + esc(tagTxt) + '</span>' : '') +
         '</div>';
       }).join('');
       return '<div class="tip-mods-group' + (gi ? ' sep-before' : '') + '">' + lines + '</div>';

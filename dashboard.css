@@ -543,17 +543,25 @@ th.sortable.sorted{color:#fff}
   border:1px solid #32294e;border-radius:4px;padding:0 4px;white-space:nowrap;flex:0 0 auto;
 }
 .tmod.tip-imp{color:#9fb0ff}
-.tmod.tip-rune{color:#ffb86b}
+/* 符文词条只作辅助词条，颜色比主词缀暗一档，避免抢视线 */
+.tmod.tip-rune{color:#b98f66}
+.tmod.tip-rune .tnum{color:#dcc0a0;text-shadow:none}
 .tmod.tip-ench{color:#7fe0c3}
 .tmod.tip-desec{color:#ff8a8a}
 .tmod.tip-frac{color:#ffd166}
 .tmod.tip-craft{color:#9fd6ff}
 .tmod.tip-imp .tmod-meta{color:#9fb0ff;border-color:#3b4a80;background:#171d33}
-.tmod.tip-rune .tmod-meta{color:#ffb86b;border-color:#7a4d23;background:#2c1d10}
+.tmod.tip-rune .tmod-meta{color:#a38264;border-color:#4a3826;background:#1c140e}
 .tmod.tip-desec .tmod-meta{color:#ff8a8a;border-color:#6e3138;background:#2a1519}
 .tmod.tip-frac .tmod-meta{color:#ffd166;border-color:#7a611e;background:#2b220f}
 .tmod.tip-craft .tmod-meta{color:#9fd6ff;border-color:#2d587c;background:#142130}
 .tmod.tip-ench .tmod-meta{color:#7fe0c3;border-color:#2d6a60;background:#122a25}
+/* 主词缀 T1 的「前缀 T1 / 后缀 T1」标签：金色描边 + 微光，和其他等阶区分开 */
+.tmod .tmod-meta.t1{
+  color:#fff0c2;font-size:11px;font-weight:700;letter-spacing:.2px;padding:0 6px;
+  background:linear-gradient(180deg,#6a4712,#3c280a);border-color:#e2a93b;
+  box-shadow:0 0 9px rgba(255,190,80,.45),inset 0 1px 0 rgba(255,235,180,.28);
+}
 .tip-descr{font-size:12.5px;color:#b9aed6;line-height:1.68}
 .tip-flavour{font-size:12.5px;color:#8d7fb0;font-style:italic;line-height:1.68;margin-top:5px}
 .tip-nomods{font-size:12.5px;color:#a99cc9;line-height:1.68;text-align:center}
