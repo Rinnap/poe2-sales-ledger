@@ -53,6 +53,8 @@
     '点击筛选': 'Click to filter',
     '点击按此分类筛选': 'Click to filter by this category',
     '按分类筛选': 'Filter by category',
+    '清除分类筛选，回到全部分类': 'Clear category filter (show all categories)',
+    '清除分类筛选': 'Clear category filter',
     '按细分类筛选；也可点击列表下方的分类标签筛选': 'Filter by subcategory; you can also click a category tag in the list below',
     '暂无可折算的成交价值': 'No convertible sale value yet',
     '其余分类合并显示，下方图例可单独点击筛选': 'Smaller categories are grouped; click them in the legend below to filter',

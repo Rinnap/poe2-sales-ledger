@@ -134,6 +134,16 @@ thead th.cat-th{padding:5px 8px}
 .th-select:hover,.th-select:focus{border-color:var(--accent);color:#fff}
 .th-select.active{border-color:#8b5cf6;color:#fff;background-color:#241c3e;box-shadow:0 0 0 1px rgba(139,92,246,.28)}
 .th-select option{background:#151024;color:var(--text)}
+.cat-th-wrap{display:flex;align-items:center;gap:4px;width:100%}
+.cat-th-wrap .th-select{flex:1 1 auto;min-width:0;max-width:none}
+.th-clear{
+  flex:0 0 auto;width:18px;height:24px;padding:0;border:1px solid var(--line);border-radius:6px;
+  background:#1b1530;color:#b9add8;font-size:14px;line-height:1;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;font-family:inherit;
+  transition:color .12s,border-color .12s,background .12s;
+}
+.th-clear:hover{color:#fff;border-color:#e06c75;background:#3a1a24}
+.th-clear:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 tbody td{padding:9px 10px;border-bottom:1px solid #251e3b;vertical-align:middle}
 tbody tr:hover{background:#231c3b}
 tbody tr{cursor:pointer}

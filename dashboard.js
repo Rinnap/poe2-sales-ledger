@@ -564,6 +564,8 @@
       if (fc.value !== val) { fc.value = ''; filters.cat = ''; }
       fc.classList.toggle('active', !!filters.cat);
     }
+    var fclr = $('fcatClear');
+    if (fclr) fclr.classList.toggle('hidden', !filters.cat);
     renderCatBars();
     renderTable();
   }
@@ -877,6 +879,8 @@
     fc.value = cats.indexOf(curVal) !== -1 ? curVal : '';
     filters.cat = fc.value;
     fc.classList.toggle('active', !!filters.cat);
+    var fclr = $('fcatClear');
+    if (fclr) fclr.classList.toggle('hidden', !filters.cat);
 
     var curs = {};
     scoped.forEach(function (s) {
@@ -2750,6 +2754,11 @@
       }, 120);
     });
     $('fcat').addEventListener('change', function () { setCatFilter(this.value, false); });
+    $('fcatClear').addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setCatFilter('', false);
+    });
     var cmode = $('catMode');
     if (cmode) cmode.addEventListener('click', function (ev) {
       var b = ev.target && ev.target.closest ? ev.target.closest('button[data-metric]') : null;
