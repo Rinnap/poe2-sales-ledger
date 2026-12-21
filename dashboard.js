@@ -1571,10 +1571,17 @@
     'pos-rune': ['符文词缀', '#ff9b4d'],
     'pos-ench': ['附魔词缀', '#6fdc9a'],
     'pos-desec': ['亵渎词缀', '#ff7b7b'],
-    'pos-frac': ['分裂词缀', '#ffc440'],
+    'pos-frac': ['破裂词缀', '#ffc440'],
     'pos-craft': ['工艺词缀', '#7fe0c3'],
     'pos-unk': ['普通词缀', '#9a90b5']
   };
+
+  /* 词缀位置标签：前缀/后缀，或 工艺前缀 / 亵渎后缀 / 破裂前缀 等 */
+  function affixLabel(a) {
+    if (!a) return '';
+    if (isEnLang()) return a.posLabelEn || a.posLabel || 'Affix';
+    return a.posLabel || '词缀';
+  }
 
   function affixCardHtml(a) {
     var cls = a.cls || 'pos-unk';
@@ -1583,10 +1590,11 @@
     var tierCls = a.tier != null ? (' t' + Math.min(4, Math.max(1, Math.round(a.tier)))) : '';
     var cats = (a.cats || []).map(function (k) { return mcatChip(k, 'sm'); }).join('');
     var tags = (a.tags || []).map(function (t) { return '<span class="atag">' + esc(tagLocal(t)) + '</span>'; }).join('');
+    var label = affixLabel(a);
     return '<div class="acard" style="--ac:' + ac + '">' +
       '<div class="acard-top">' +
-        '<span class="pbadge ' + esc(cls) + '" title="' + esc(a.posLabel || '词缀') + '">' + esc(a.badge || '词') + '</span>' +
-        '<span class="acard-pos">' + esc(a.posLabel || '词缀') + '</span>' +
+        '<span class="pbadge ' + esc(cls) + '" title="' + esc(label) + '">' + esc(a.badge || '词') + '</span>' +
+        '<span class="acard-pos">' + esc(label) + '</span>' +
         (a.tier != null ? '<span class="atier' + tierCls + '" title="词缀等阶">T' + esc(a.tier) + '</span>' : '') +
         (a.name ? '<span class="aname">' + esc(a.name) + '</span>' : '') +
       '</div>' +
@@ -1596,19 +1604,22 @@
   }
 
   function affixSummaryHtml(aff) {
-    var counts = {};
-    aff.forEach(function (a) { var k = a.cls || 'pos-unk'; counts[k] = (counts[k] || 0) + 1; });
-    var order = Object.keys(POS_STYLE);
-    var keys = order.filter(function (k) { return counts[k]; });
-    Object.keys(counts).forEach(function (k) { if (keys.indexOf(k) === -1) keys.push(k); });
+    var counts = {}, colors = {}, order = [];
+    aff.forEach(function (a) {
+      var k = affixLabel(a) || '词缀';
+      if (!counts[k]) {
+        counts[k] = 0;
+        colors[k] = (POS_STYLE[a.cls || 'pos-unk'] || ['', '#9a90b5'])[1];
+        order.push(k);
+      }
+      counts[k]++;
+    });
     var total = aff.length;
-    var bar = keys.map(function (k) {
-      var meta = POS_STYLE[k] || [k, '#9a90b5'];
-      return '<i style="width:' + (counts[k] / total * 100).toFixed(2) + '%;background:' + meta[1] + '" title="' + esc(meta[0]) + ' ×' + counts[k] + '"></i>';
+    var bar = order.map(function (k) {
+      return '<i style="width:' + (counts[k] / total * 100).toFixed(2) + '%;background:' + colors[k] + '" title="' + esc(k) + ' ×' + counts[k] + '"></i>';
     }).join('');
-    var leg = keys.map(function (k) {
-      var meta = POS_STYLE[k] || [k, '#9a90b5'];
-      return '<span class="aleg"><i style="background:' + meta[1] + '"></i>' + esc(meta[0]) + ' <b>' + counts[k] + '</b></span>';
+    var leg = order.map(function (k) {
+      return '<span class="aleg"><i style="background:' + colors[k] + '"></i>' + esc(k) + ' <b>' + counts[k] + '</b></span>';
     }).join('');
     return '<div class="affix-sum"><div class="affix-bar">' + bar + '</div><div class="affix-leg">' + leg + '</div></div>';
   }
@@ -1677,8 +1688,9 @@
       ? '<img class="item-icon" src="' + esc(s.icon) + '" alt="">'
       : '<span class="item-icon placeholder">◆</span>';
     var lines = it.lines.slice(0, 4).map(function (a) {
+      var label = affixLabel(a) || '词缀';
       return '<div class="mline">' +
-        '<span class="pbadge ' + esc(a.cls || 'pos-unk') + '" title="' + esc(a.posLabel || '词缀') + '">' + esc(a.badge || '词') + '</span>' +
+        '<span class="pbadge ' + esc(a.cls || 'pos-unk') + '" title="' + esc(label) + '">' + esc(a.badge || '词') + '</span>' +
         (a.tier != null ? '<span class="atier" title="词缀等阶">T' + esc(a.tier) + '</span>' : '') +
         '<span class="mtext" title="' + esc(modTitleLocal(a)) + '">' + hlNums(modTextLocal(a)) + '</span>' +
       '</div>';
@@ -1991,7 +2003,7 @@
     'pos-rune': ['tip-rune', '符文', 'Rune'],
     'pos-ench': ['tip-ench', '附魔', 'Enchant'],
     'pos-desec': ['tip-desec', '亵渎', 'Desecrated'],
-    'pos-frac': ['tip-frac', '分裂', 'Fractured'],
+    'pos-frac': ['tip-frac', '破裂', 'Fractured'],
     'pos-craft': ['tip-craft', '工艺', 'Crafted'],
     'pos-unk': ['', '', '']
   };
@@ -2005,11 +2017,11 @@
     Object.keys(groups).forEach(function (k) { if (keys.indexOf(k) === -1) keys.push(k); });
     return keys.map(function (k, gi) {
       var lines = groups[k].map(function (a) {
-        var meta = TIP_POS[a.cls] || ['', '', ''];
-        var tagTxt = (isEnLang() ? meta[2] : meta[1]) || '';
+        var styleCls = (TIP_POS[a.cls] || [''])[0] || '';
+        var tagTxt = (isEnLang() ? (a.tagEn || a.posLabelEn) : (a.tagZh || a.posLabel)) || '';
         if (a.tier != null) tagTxt = (tagTxt ? tagTxt + ' ' : '') + 'T' + a.tier;
-        var title = [a.posLabel || '', a.name || '', a.tier != null ? 'T' + a.tier : '', (a.tags || []).map(tagLocal).join(' / '), (a.cats || []).map(function (c) { return EX.modCat(c).label; }).join(' / ')].filter(Boolean).join(' · ');
-        return '<div class="tmod ' + meta[0] + '" title="' + esc(title) + '">' +
+        var title = [affixLabel(a), a.name || '', a.tier != null ? 'T' + a.tier : '', (a.tags || []).map(tagLocal).join(' / '), (a.cats || []).map(function (c) { return EX.modCat(c).label; }).join(' / ')].filter(Boolean).join(' · ');
+        return '<div class="tmod ' + styleCls + '" title="' + esc(title) + '">' +
           '<span class="tmod-text" title="' + esc(modTitleLocal(a)) + '">' + tipValueHtml(modTextLocal(a)) + '</span>' +
           (tagTxt ? '<span class="tmod-meta">' + esc(tagTxt) + '</span>' : '') +
         '</div>';

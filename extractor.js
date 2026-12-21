@@ -883,7 +883,7 @@
       '掉落': 'Drop', '光环': 'Aura', '诅咒': 'Curse', '异常状态': 'Ailments', '能量球': 'Charge', '格挡': 'Block',
       '属性需求': 'Attribute Requirements', '插槽绑定': 'Socket-bound', '所有': 'all',
       '提高': 'increased', '降低': 'reduced', '总增': 'more', '增加': 'increased', '最大': 'maximum',
-      '亵渎': 'Desecrated', '工艺': 'Crafted', '分裂': 'Fractured', '烙印': 'Fractured',
+      '亵渎': 'Desecrated', '工艺': 'Crafted', '破裂': 'Fractured', '分裂': 'Fractured', '烙印': 'Fractured',
       '前缀': 'Prefix', '后缀': 'Suffix', '固有': 'Implicit', '附魔': 'Enchant', '符文': 'Rune',
       '羁绊': 'Bonded', '武艺武器': 'Martial Weapon', '法杖或长杖': 'Wand or Staff', '全部装备': 'All Equipment',
       '胸甲': 'Body Armour', '头盔': 'Helmet', '手套': 'Gloves', '靴子': 'Boots', '盾牌': 'Shield', '法器': 'Focus',
@@ -1065,7 +1065,7 @@
     if (!isObj(flags)) return '';
     if (flags.desecrated) return '{ Desecrated Modifier — 亵渎 }';
     if (flags.forgemarked) return '{ Fractured Modifier — 烙印 }';
-    if (flags.fractured) return '{ Fractured Modifier — 分裂 }';
+    if (flags.fractured) return '{ Fractured Modifier — 破裂 }';
     if (flags.crafted) return '{ Crafted Modifier — 工艺 }';
     return '';
   }
@@ -1106,10 +1106,10 @@
     return '';
   }
 
-  /* 每个原始词缀条目的自描述信息：来源（亵渎/分裂/工艺）+ 等阶 + 前缀/后缀 + 词缀名 */
+  /* 每个原始词缀条目的自描述信息：来源（亵渎/破裂/工艺）+ 等阶 + 前缀/后缀 + 词缀名 */
   function modEntryMeta(x) {
     if (!isObj(x)) return null;
-    var meta = { flagPos: entryFlagPos(x.flags), pos: '', tier: null, name: '' };
+    var meta = { flagPos: entryFlagPos(x.flags), src: entryFlagPos(x.flags), pos: '', tier: null, name: '' };
     var t = tierFromMods(x.mods);
     if (t) {
       meta.tier = t.tier;
@@ -1295,22 +1295,60 @@
     runeMods: { key: 'rune', label: '符文 · Rune' },
     enchantMods: { key: 'enchant', label: '附魔 · Enchant' },
     desecratedMods: { key: 'desecrated', label: '亵渎 · Desecrated' },
-    fracturedMods: { key: 'fractured', label: '分裂 · Fractured' }
+    fracturedMods: { key: 'fractured', label: '破裂 · Fractured' }
   };
 
   var KIND_ORDER = ['implicit', 'explicit', 'rune', 'enchant', 'desecrated', 'fractured'];
 
+  /* 每个词缀条目同时带「来源」(src) 与「位置」(pos: prefix/suffix/'')；
+   * 标签把两者组合起来：工艺前缀 / 工艺后缀、亵渎前缀 / 后缀、破裂前缀 / 后缀。
+   * pos 为空时回落到「xx词缀」。 */
   var POS_META = {
-    prefix: { badge: '前', label: '前缀', cls: 'pos-pre' },
-    suffix: { badge: '后', label: '后缀', cls: 'pos-suf' },
-    implicit: { badge: '固', label: '固有词缀', cls: 'pos-imp' },
-    rune: { badge: '符', label: '符文词缀', cls: 'pos-rune' },
-    enchant: { badge: '附', label: '附魔词缀', cls: 'pos-ench' },
-    desecrated: { badge: '渎', label: '亵渎词缀', cls: 'pos-desec' },
-    fractured: { badge: '裂', label: '分裂词缀', cls: 'pos-frac' },
-    crafted: { badge: '工', label: '工艺词缀', cls: 'pos-craft' },
-    '': { badge: '词', label: '词缀', cls: 'pos-unk' }
+    prefix: { badge: '前', label: '前缀', labelEn: 'Prefix', tagZh: '前缀', tagEn: 'Prefix', cls: 'pos-pre' },
+    suffix: { badge: '后', label: '后缀', labelEn: 'Suffix', tagZh: '后缀', tagEn: 'Suffix', cls: 'pos-suf' },
+    implicit: { badge: '固', label: '固有词缀', labelEn: 'Implicit', tagZh: '固有', tagEn: 'Implicit', cls: 'pos-imp' },
+    rune: { badge: '符', label: '符文词缀', labelEn: 'Rune', tagZh: '符文', tagEn: 'Rune', cls: 'pos-rune' },
+    enchant: { badge: '附', label: '附魔词缀', labelEn: 'Enchant', tagZh: '附魔', tagEn: 'Enchant', cls: 'pos-ench' },
+    desecrated: { badge: '渎', label: '亵渎词缀', labelEn: 'Desecrated', tagZh: '亵渎', tagEn: 'Desecrated', cls: 'pos-desec' },
+    fractured: { badge: '裂', label: '破裂词缀', labelEn: 'Fractured', tagZh: '破裂', tagEn: 'Fractured', cls: 'pos-frac' },
+    crafted: { badge: '工', label: '工艺词缀', labelEn: 'Crafted', tagZh: '工艺', tagEn: 'Crafted', cls: 'pos-craft' },
+    '': { badge: '词', label: '词缀', labelEn: 'Affix', tagZh: '', tagEn: '', cls: 'pos-unk' }
   };
+
+  var AFFIX_META = {
+    explicit: {
+      prefix: { badge: '前', label: '前缀', labelEn: 'Prefix', tagZh: '前缀', tagEn: 'Prefix', cls: 'pos-pre' },
+      suffix: { badge: '后', label: '后缀', labelEn: 'Suffix', tagZh: '后缀', tagEn: 'Suffix', cls: 'pos-suf' },
+      '': { badge: '词', label: '词缀', labelEn: 'Affix', tagZh: '', tagEn: '', cls: 'pos-unk' }
+    },
+    crafted: {
+      prefix: { badge: '工', label: '工艺前缀', labelEn: 'Crafted Prefix', tagZh: '工艺前缀', tagEn: 'Crafted Prefix', cls: 'pos-craft' },
+      suffix: { badge: '工', label: '工艺后缀', labelEn: 'Crafted Suffix', tagZh: '工艺后缀', tagEn: 'Crafted Suffix', cls: 'pos-craft' },
+      '': { badge: '工', label: '工艺词缀', labelEn: 'Crafted', tagZh: '工艺', tagEn: 'Crafted', cls: 'pos-craft' }
+    },
+    desecrated: {
+      prefix: { badge: '渎', label: '亵渎前缀', labelEn: 'Desecrated Prefix', tagZh: '亵渎前缀', tagEn: 'Desecrated Prefix', cls: 'pos-desec' },
+      suffix: { badge: '渎', label: '亵渎后缀', labelEn: 'Desecrated Suffix', tagZh: '亵渎后缀', tagEn: 'Desecrated Suffix', cls: 'pos-desec' },
+      '': { badge: '渎', label: '亵渎词缀', labelEn: 'Desecrated', tagZh: '亵渎', tagEn: 'Desecrated', cls: 'pos-desec' }
+    },
+    fractured: {
+      prefix: { badge: '裂', label: '破裂前缀', labelEn: 'Fractured Prefix', tagZh: '破裂前缀', tagEn: 'Fractured Prefix', cls: 'pos-frac' },
+      suffix: { badge: '裂', label: '破裂后缀', labelEn: 'Fractured Suffix', tagZh: '破裂后缀', tagEn: 'Fractured Suffix', cls: 'pos-frac' },
+      '': { badge: '裂', label: '破裂词缀', labelEn: 'Fractured', tagZh: '破裂', tagEn: 'Fractured', cls: 'pos-frac' }
+    },
+    implicit: { '': { badge: '固', label: '固有词缀', labelEn: 'Implicit', tagZh: '固有', tagEn: 'Implicit', cls: 'pos-imp' } },
+    rune: { '': { badge: '符', label: '符文词缀', labelEn: 'Rune', tagZh: '符文', tagEn: 'Rune', cls: 'pos-rune' } },
+    enchant: { '': { badge: '附', label: '附魔词缀', labelEn: 'Enchant', tagZh: '附魔', tagEn: 'Enchant', cls: 'pos-ench' } }
+  };
+
+  function affixMetaFor(src, pos) {
+    var table = AFFIX_META[src] || AFFIX_META.explicit;
+    return table[pos] || table[''] || POS_META[''];
+  }
+
+  function affixPosRank(pos) {
+    return pos === 'prefix' ? 0 : (pos === 'suffix' ? 1 : 2);
+  }
 
   var MOD_CATS = [
     { key: 'skill', label: '技能等级', color: '#ff9f43', re: /level of .*skills?|to level of|skill levels?|grants? skill|技能等级|所有.*技能|全部.*技能|赋予技能|获得技能/i },
@@ -1385,15 +1423,17 @@
 
   function parseModHeader(line) {
     var inner = String(line || '').replace(/^\s*\{/, '').replace(/\}\s*$/, '').trim();
+    /* 位置与来源分开解析：如「Crafted Prefix Modifier」同时得到 pos=prefix / src=crafted */
     var pos = '';
-    if (/prefix|前缀/i.test(inner)) pos = 'prefix';
-    else if (/suffix|后缀/i.test(inner)) pos = 'suffix';
-    else if (/implicit|固定|基底|固有/i.test(inner)) pos = 'implicit';
-    else if (/enchant|附魔/i.test(inner)) pos = 'enchant';
-    else if (/rune|augment|符文|镶嵌|鑲嵌|增幅器/i.test(inner)) pos = 'rune';
-    else if (/desecrat|亵渎|褻瀆|渎灵/i.test(inner)) pos = 'desecrated';
-    else if (/fractur|分裂|破裂/i.test(inner)) pos = 'fractured';
-    else if (/crafted|工艺|工藝/i.test(inner)) pos = 'crafted';
+    if (/prefix|前缀|前綴/i.test(inner)) pos = 'prefix';
+    else if (/suffix|后缀|後綴/i.test(inner)) pos = 'suffix';
+    var src = '';
+    if (/crafted|工艺|工藝/i.test(inner)) src = 'crafted';
+    else if (/desecrat|亵渎|褻瀆|渎灵/i.test(inner)) src = 'desecrated';
+    else if (/fractur|破裂|分裂/i.test(inner)) src = 'fractured';
+    else if (/implicit|固定|基底|固有/i.test(inner)) src = 'implicit';
+    else if (/enchant|附魔/i.test(inner)) src = 'enchant';
+    else if (/rune|augment|符文|镶嵌|鑲嵌|增幅器/i.test(inner)) src = 'rune';
 
     var name = '';
     var nm = inner.match(/["“”]([^"“”]+)["“”]/);
@@ -1413,7 +1453,7 @@
         return x && !/^(?:tier|等阶|階級|阶级|阶)\b/i.test(x) && !/^\d+$/.test(x);
       });
     }
-    return { pos: pos, name: name, tier: tier, tags: tags };
+    return { pos: pos, src: src, name: name, tier: tier, tags: tags };
   }
 
   function parseAffixes(rec) {
@@ -1429,32 +1469,42 @@
     var out = [];
     keyList.forEach(function (key) {
       var meta = MOD_KINDS[key] || { key: key, label: key };
+      var baseSrc = (meta.key === 'prefix' || meta.key === 'suffix') ? 'explicit' : meta.key;
       var cur = null;
+      var keyOut = [];
       mods[key].forEach(function (raw, idx) {
         if (typeof raw !== 'string') return;
         var line = raw.replace(/\s+/g, ' ').trim();
         if (!line) return;
         if (/^\{.*\}$/.test(line)) { cur = parseModHeader(line); return; }
         var em = (metaMap[key] && metaMap[key][idx]) || null;
-        var pos, name, tier, tags;
+        var src, position, name, tier, tags;
         if (em) {
           /* 接口对象词缀：每条自带来源/前后缀/等阶，不沿用上一条的头部，避免来源串到后续词缀 */
-          pos = em.flagPos || em.pos || (meta.key === 'explicit' ? '' : meta.key);
+          src = em.src || em.flagPos || baseSrc;
+          position = (em.pos === 'prefix' || em.pos === 'suffix') ? em.pos : '';
           name = em.name || '';
           tier = em.tier != null ? em.tier : null;
           tags = [];
         } else {
-          pos = cur ? cur.pos : (meta.key === 'explicit' ? '' : meta.key);
+          src = (cur && cur.src) || baseSrc;
+          position = (cur && (cur.pos === 'prefix' || cur.pos === 'suffix')) ? cur.pos : '';
           name = cur ? cur.name : '';
           tier = cur && cur.tier != null ? cur.tier : null;
           tags = cur ? cur.tags.slice() : [];
         }
-        var pm = POS_META[pos] || POS_META[''];
+        if (!AFFIX_META[src]) src = baseSrc;
+        if (!AFFIX_META[src]) src = 'explicit';
+        var pm = affixMetaFor(src, position);
         var aff = {
           kind: meta.key,
           kindLabel: meta.label,
-          pos: pos,
+          src: src,
+          pos: position,
           posLabel: pm.label,
+          posLabelEn: pm.labelEn,
+          tagZh: pm.tagZh,
+          tagEn: pm.tagEn,
           badge: pm.badge,
           cls: pm.cls,
           name: name,
@@ -1464,9 +1514,12 @@
           zh: modZh(line)
         };
         aff.cats = classifyModText(line, aff.tags);
-        out.push(aff);
+        keyOut.push(aff);
         /* 一个词缀头可以带多行属性（国服高级剪贴板常见），cur 保留到下一条词缀头 */
       });
+      /* 同类词缀内前缀一定排在后缀前面（工艺/亵渎/破裂/普通一视同仁），其余保持原顺序 */
+      keyOut.sort(function (a, b) { return affixPosRank(a.pos) - affixPosRank(b.pos); });
+      Array.prototype.push.apply(out, keyOut);
     });
     return out;
   }

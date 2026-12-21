@@ -145,7 +145,7 @@
     '今日成交': 'Today\'s sales',
     '日均': 'Daily avg',
     '未折算：': 'Not converted: ',
-    '固有': 'Implicit', '附魔': 'Enchant', '亵渎': 'Desecrated', '分裂': 'Fractured', '工艺': 'Crafted', '符文': 'Rune',
+    '固有': 'Implicit', '附魔': 'Enchant', '亵渎': 'Desecrated', '破裂': 'Fractured', '分裂': 'Fractured', '工艺': 'Crafted', '符文': 'Rune',
     '全部词条': 'All Affixes',
     '暂无数据': 'No data yet',
     '收起 ▴': 'Collapse ▴',
@@ -209,10 +209,13 @@
 
     /* 词缀位置 */
     '前缀': 'Prefix', '后缀': 'Suffix', '固有词缀': 'Implicit', '符文词缀': 'Rune',
-    '附魔词缀': 'Enchant', '亵渎词缀': 'Desecrated', '分裂词缀': 'Fractured',
+    '附魔词缀': 'Enchant', '亵渎词缀': 'Desecrated', '破裂词缀': 'Fractured',
     '工艺词缀': 'Crafted', '普通词缀': 'Affix', '词缀': 'Affix',
+    '工艺前缀': 'Crafted Prefix', '工艺后缀': 'Crafted Suffix',
+    '亵渎前缀': 'Desecrated Prefix', '亵渎后缀': 'Desecrated Suffix',
+    '破裂前缀': 'Fractured Prefix', '破裂后缀': 'Fractured Suffix',
     '词缀 · Explicit': 'Explicit', '固有词缀 · Implicit': 'Implicit', '符文 · Rune': 'Rune',
-    '附魔 · Enchant': 'Enchant', '亵渎 · Desecrated': 'Desecrated', '分裂 · Fractured': 'Fractured',
+    '附魔 · Enchant': 'Enchant', '亵渎 · Desecrated': 'Desecrated', '破裂 · Fractured': 'Fractured',
     /* 词缀徽标 */
     '前': 'P', '后': 'S', '固': 'I', '符': 'R', '附': 'E', '渎': 'D', '裂': 'F', '工': 'C', '词': 'A', '技': 'G',
 
@@ -317,7 +320,10 @@
     '其他词条': 'Other Affixes',
     /* 词缀位置 */
     '固有词缀': 'Implicit', '符文词缀': 'Rune', '附魔词缀': 'Enchant', '亵渎词缀': 'Desecrated',
-    '分裂词缀': 'Fractured', '工艺词缀': 'Crafted', '普通词缀': 'Affix', '前缀': 'Prefix', '后缀': 'Suffix', '词缀': 'Affix',
+    '破裂词缀': 'Fractured', '工艺词缀': 'Crafted', '普通词缀': 'Affix', '前缀': 'Prefix', '后缀': 'Suffix', '词缀': 'Affix',
+    '工艺前缀': 'Crafted Prefix', '工艺后缀': 'Crafted Suffix',
+    '亵渎前缀': 'Desecrated Prefix', '亵渎后缀': 'Desecrated Suffix',
+    '破裂前缀': 'Fractured Prefix', '破裂后缀': 'Fractured Suffix',
     /* 标签 */
     '伤害': 'Damage', '元素': 'Elemental', '火焰': 'Fire', '冰霜': 'Cold', '闪电': 'Lightning',
     '混沌': 'Chaos', '物理': 'Physical', '攻击': 'Attack', '施法': 'Cast', '速度': 'Speed',
