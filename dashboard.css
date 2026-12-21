@@ -547,21 +547,19 @@ th.sortable.sorted{color:#fff}
 .tmod.tip-rune{color:#b98f66}
 .tmod.tip-rune .tnum{color:#dcc0a0;text-shadow:none}
 .tmod.tip-ench{color:#7fe0c3}
-.tmod.tip-desec{color:#ff8a8a}
-.tmod.tip-frac{color:#ffd166}
-.tmod.tip-craft{color:#9fd6ff}
+/* 亵渎改为绿色；亵渎 / 破裂 / 工艺 三类来源词条整体压暗一档，不抢主词缀视线 */
+.tmod.tip-desec{color:#7fb98a}
+.tmod.tip-frac{color:#c2a35c}
+.tmod.tip-craft{color:#86b4d6}
+.tmod.tip-desec .tnum,.tmod.tip-frac .tnum,.tmod.tip-craft .tnum{color:#eadfce;text-shadow:none}
 .tmod.tip-imp .tmod-meta{color:#9fb0ff;border-color:#3b4a80;background:#171d33}
 .tmod.tip-rune .tmod-meta{color:#a38264;border-color:#4a3826;background:#1c140e}
-.tmod.tip-desec .tmod-meta{color:#ff8a8a;border-color:#6e3138;background:#2a1519}
-.tmod.tip-frac .tmod-meta{color:#ffd166;border-color:#7a611e;background:#2b220f}
-.tmod.tip-craft .tmod-meta{color:#9fd6ff;border-color:#2d587c;background:#142130}
+.tmod.tip-desec .tmod-meta{color:#7fb98a;border-color:#3c6647;background:#14231a}
+.tmod.tip-frac .tmod-meta{color:#c2a35c;border-color:#665427;background:#241e10}
+.tmod.tip-craft .tmod-meta{color:#86b4d6;border-color:#2e506c;background:#131f2c}
 .tmod.tip-ench .tmod-meta{color:#7fe0c3;border-color:#2d6a60;background:#122a25}
-/* 主词缀 T1 的「前缀 T1 / 后缀 T1」标签：金色描边 + 微光，和其他等阶区分开 */
-.tmod .tmod-meta.t1{
-  color:#fff0c2;font-size:11px;font-weight:700;letter-spacing:.2px;padding:0 6px;
-  background:linear-gradient(180deg,#6a4712,#3c280a);border-color:#e2a93b;
-  box-shadow:0 0 9px rgba(255,190,80,.45),inset 0 1px 0 rgba(255,235,180,.28);
-}
+/* 主词缀 T1 的「前缀 T1 / 后缀 T1」标签：仅字体改为较亮的金色，不加发光与加粗 */
+.tmod .tmod-meta.t1{color:#ffd75e}
 .tip-descr{font-size:12.5px;color:#b9aed6;line-height:1.68}
 .tip-flavour{font-size:12.5px;color:#8d7fb0;font-style:italic;line-height:1.68;margin-top:5px}
 .tip-nomods{font-size:12.5px;color:#a99cc9;line-height:1.68;text-align:center}
