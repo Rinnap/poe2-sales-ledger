@@ -2033,6 +2033,7 @@
     extractSales: extractSales,
     parseItemText: parseItemText,
     cleanMarkup: cleanMarkup,
+    zhT2S: zhT2S,
     modZh: modZh,
     modEn: modEn,
     collectMods: collectMods,

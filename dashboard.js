@@ -1200,6 +1200,13 @@
 
   /* ---------- 首页列表「核心属性」：按装备类型提炼最有用的数值 ---------- */
 
+  /* 核心属性解析统一先把繁体（台服）与标记文本转成简体，再套用下面的规则 */
+  function coreNorm(t) {
+    t = String(t == null ? '' : t);
+    if (EX.cleanMarkup) t = EX.cleanMarkup(t);
+    return EX.zhT2S ? EX.zhT2S(t) : t;
+  }
+
   function coreFmt(n) {
     if (n == null || !isFinite(n)) return '';
     var r = Math.round(n * 10) / 10;
@@ -1210,7 +1217,7 @@
     var map = {};
     var arr = Array.isArray(s.props) ? s.props : [];
     arr.forEach(function (p) {
-      p = EX.cleanMarkup(String(p || '')).trim();
+      p = coreNorm(p).trim();
       var i = p.indexOf(':');
       if (i <= 0) return;
       var k = p.slice(0, i).trim(), v = p.slice(i + 1).trim();
@@ -1266,15 +1273,21 @@
 
     /* 法杖 / 权杖等法系武器：接口不返回面板伤害，改提炼法术词缀 */
     var incSpell = 0, moreSpell = 0, castSpeed = 0, spellLvl = 0, extra = [];
-    var CN_ELEM = { '冰霜': 'Cold', '火焰': 'Fire', '闪电': 'Lightning', '混沌': 'Chaos' };
+    var CN_ELEM = { '冰冷': 'Cold', '冰霜': 'Cold', '火焰': 'Fire', '闪电': 'Lightning', '混沌': 'Chaos' };
     affOf(s).affixes.forEach(function (a) {
-      var t = a.text || '', m;
+      var t = coreNorm(a.text || '').trim(), m;
       if (hasCJK(t)) {
-        if ((m = t.match(/(?:所有\s*)?[\u4e00-\u9fff]{0,4}技能等级\s*\+?\s*(\d+)/)) || (m = t.match(/\+\s*(\d+)\s*(?:点)?\s*(?:所有\s*)?[\u4e00-\u9fff]{0,4}技能等级/))) spellLvl += parseInt(m[1], 10);
-        if ((m = t.match(/法术伤害提高\s*(\d+(?:\.\d+)?)%/))) incSpell += parseFloat(m[1]);
-        if ((m = t.match(/法术伤害总增\s*(\d+(?:\.\d+)?)%/))) moreSpell += parseFloat(m[1]);
-        if ((m = t.match(/施法速度提高\s*(\d+(?:\.\d+)?)%/))) castSpeed += parseFloat(m[1]);
-        if ((m = t.match(/获得\s*(\d+(?:\.\d+)?)%[^，。;；]{0,18}?额外\s*(冰霜|火焰|闪电|混沌)伤害/))) {
+        if ((m = t.match(/\+\s*(\d+)\s*(?:点)?\s*(?:全部|所有)?[^\d，。;；]{0,8}?技能(?:的)?等级/))) spellLvl += parseInt(m[1], 10);
+        else if ((m = t.match(/[^\d，。;；]{0,8}?技能(?:的)?等级\s*\+?\s*(\d+)/))) spellLvl += parseInt(m[1], 10);
+        if ((m = t.match(/(?:增加|提高)\s*(\d+(?:\.\d+)?)%\s*(?:的)?\s*法术伤害/)) ||
+            (m = t.match(/法术伤害提高\s*(\d+(?:\.\d+)?)%/)) ||
+            (m = t.match(/(\d+(?:\.\d+)?)%\s*(?:增加|提高)\s*(?:的)?\s*法术伤害/))) incSpell += parseFloat(m[1]);
+        if ((m = t.match(/(\d+(?:\.\d+)?)%\s*更多\s*(?:的)?\s*法术伤害/)) ||
+            (m = t.match(/法术伤害总增\s*(\d+(?:\.\d+)?)%/))) moreSpell += parseFloat(m[1]);
+        if ((m = t.match(/(?:增加|提高)\s*(\d+(?:\.\d+)?)%\s*施法速度/)) ||
+            (m = t.match(/施法速度提高\s*(\d+(?:\.\d+)?)%/)) ||
+            (m = t.match(/(\d+(?:\.\d+)?)%\s*(?:增加|提高)\s*施法速度/))) castSpeed += parseFloat(m[1]);
+        if ((m = t.match(/获得(?:等同于)?[^，。;；]{0,12}?(\d+(?:\.\d+)?)%[^，。;；]{0,24}?额外\s*(冰冷|冰霜|火焰|闪电|混沌)伤害/))) {
           extra.push({ elem: CN_ELEM[m[2]], v: parseFloat(m[1]) });
         }
         return;
@@ -1316,10 +1329,41 @@
     try { cat = effCat(s) || ''; } catch (e) { cat = ''; }
     if (/头盔/.test(cat)) return true;
     var raw = s.rawItem || {};
-    var txt = [s.typeLine, s.baseType, raw.typeLine, raw.baseType].join(' ').trim();
+    var txt = coreNorm([s.typeLine, s.baseType, raw.typeLine, raw.baseType].join(' ').trim());
     if (!txt) return false;
-    if (/(?:头盔|頭盔|巨盔|之盔|兜帽|头冠|頭冠|冠冕|王冠|之冠|面具|之面|面罩|面甲|帽)$/.test(txt)) return true;
+    if (/(?:头盔|巨盔|之盔|兜帽|头冠|冠冕|王冠|之冠|面具|之面|面罩|面甲|帽)$/.test(txt)) return true;
     return /\b(?:Helmet|Helms|Helm|Greathelm|Tiara|Crown|Mask|Hood|Circlet|Cap|Bascinet|Sallet|Burgonet|Visage)\b/i.test(txt);
+  }
+
+  var CORE_RES_KEY = { '火焰': 'fire', '冰冷': 'cold', '冰霜': 'cold', '闪电': 'lightning', '混沌': 'chaos' };
+
+  /* 从简体词缀文本里累加抗性：+X%火焰抗性 / +X%全元素抗性 / +X%所有抗性 / 火焰抗性 +X% 等 */
+  function coreAddRes(t, res) {
+    var any = false, m;
+    if (!t || /最大[^，。;；]{0,8}抗性/.test(t)) return false;
+    var re1 = /([+-]?\s*\d+(?:\.\d+)?)%\s*(?:(全|所有|全部)\s*)?(元素)?\s*(火焰|冰冷|冰霜|闪电|混沌)?\s*抗性/g;
+    while ((m = re1.exec(t))) {
+      var v = parseFloat(m[1]);
+      if (!isFinite(v) || !v) continue;
+      if (m[4]) { res[CORE_RES_KEY[m[4]]] += v; any = true; }
+      else {
+        res.fire += v; res.cold += v; res.lightning += v;
+        if (!m[3]) res.chaos += v;
+        any = true;
+      }
+    }
+    var re2 = /(?:(全|所有|全部)\s*)?(元素)?\s*(火焰|冰冷|冰霜|闪电|混沌)?\s*抗性\s*([+-]?\s*\d+(?:\.\d+)?)%/g;
+    while ((m = re2.exec(t))) {
+      var v2 = parseFloat(m[4]);
+      if (!isFinite(v2) || !v2) continue;
+      if (m[3]) { res[CORE_RES_KEY[m[3]]] += v2; any = true; }
+      else {
+        res.fire += v2; res.cold += v2; res.lightning += v2;
+        if (!m[2]) res.chaos += v2;
+        any = true;
+      }
+    }
+    return any;
   }
 
   function coreArmourStat(s, pm) {
@@ -1347,30 +1391,17 @@
     if (helmet) {
       var res = { fire: 0, cold: 0, lightning: 0, chaos: 0 };
       var crit = 0, minionLvl = 0;
-      var CN_RES = { '火焰': 'fire', '冰霜': 'cold', '闪电': 'lightning', '混沌': 'chaos' };
       affOf(s).affixes.forEach(function (a) {
-        var t = String(a.text || '').trim(), m;
+        var t = coreNorm(a.text || '').trim(), m;
         if (!t) return;
         if (hasCJK(t)) {
-          if (!/召唤生物/.test(t)) {
-            if ((m = t.match(/^(?:所有\s*)?(?:元素\s*)?抗性\s*\+?\s*(\d+)(?:\.\d+)?\s*%/))) {
-              var rv0 = parseInt(m[1], 10);
-              res.fire += rv0; res.cold += rv0; res.lightning += rv0;
-              if (!/元素|所有/.test(t)) res.chaos += rv0;
-            } else if ((m = t.match(/^\+\s*(\d+)(?:\.\d+)?\s*%\s*(?:所有\s*)?(?:元素\s*)?抗性/))) {
-              var rv = parseInt(m[1], 10);
-              if (/元素|所有/.test(t)) { res.fire += rv; res.cold += rv; res.lightning += rv; }
-              else { res.fire += rv; res.cold += rv; res.lightning += rv; res.chaos += rv; }
-            } else if ((m = t.match(/^(?:\+\s*(\d+)(?:\.\d+)?\s*%\s*)?(?:所有\s*)?(火焰|冰霜|闪电|混沌)抗性(?:\s*\+?\s*(\d+)(?:\.\d+)?\s*%)?/))) {
-              var rvv = parseInt(m[1] || m[3] || '0', 10);
-              res[CN_RES[m[2]]] += rvv;
-            }
-          }
-          if ((m = t.match(/召唤(?:生物|物)?技能等级\s*\+?\s*(\d+)/))) minionLvl += parseInt(m[1], 10);
-          else if ((m = t.match(/\+\s*(\d+)\s*(?:点)?\s*召唤(?:生物|物)?技能等级/))) minionLvl += parseInt(m[1], 10);
-          if (!/召唤生物|怪物|敌人对你|荆棘/.test(t)) {
-            if ((m = t.match(/(?:暴击率(?:提高)?|暴击几率)\s*\+?\s*(\d+(?:\.\d+)?)%/))) crit += parseFloat(m[1]);
-            else if ((m = t.match(/\+\s*(\d+(?:\.\d+)?)%\s*(?:法术|攻击)?暴击(?:率|几率)/))) crit += parseFloat(m[1]);
+          var isMinion = /召唤(?:生物|物)?/.test(t);
+          if (!isMinion) coreAddRes(t, res);
+          if ((m = t.match(/\+\s*(\d+)\s*(?:点)?\s*(?:全部|所有)?[^\d，。;；]{0,8}?召唤(?:生物|物)?技能(?:的)?等级/))) minionLvl += parseInt(m[1], 10);
+          else if ((m = t.match(/召唤(?:生物|物)?技能(?:的)?等级\s*\+?\s*(\d+)/))) minionLvl += parseInt(m[1], 10);
+          if (!isMinion && !/怪物|敌人对你|荆棘/.test(t)) {
+            if ((m = t.match(/(?:增加|提高)?\s*(\d+(?:\.\d+)?)%\s*(?:的)?\s*(?:法术|攻击)?暴击(?:率|几率)/))) crit += parseFloat(m[1]);
+            else if ((m = t.match(/(?:暴击率提高|暴击几率)\s*\+?\s*(\d+(?:\.\d+)?)%/))) crit += parseFloat(m[1]);
           }
         } else {
           if (!/^Minions?\b/i.test(t)) {
@@ -1404,33 +1435,26 @@
     var flatBy = {}, flatTypes = 0, sumMin = 0, sumMax = 0, avg = 0;
     var spirit = 0, life = 0, lifePct = 0, es = 0, mana = 0, attr = 0, skillLvl = 0;
     var res = { fire: 0, cold: 0, lightning: 0, chaos: 0 };
-    var CN_FLAT = { '物理': 'Physical', '冰霜': 'Cold', '火焰': 'Fire', '闪电': 'Lightning', '混沌': 'Chaos' };
-    var CN_RES = { '火焰': 'fire', '冰霜': 'cold', '闪电': 'lightning', '混沌': 'chaos' };
+    var CN_FLAT = { '物理': 'Physical', '冰冷': 'Cold', '冰霜': 'Cold', '火焰': 'Fire', '闪电': 'Lightning', '混沌': 'Chaos' };
     affOf(s).affixes.forEach(function (a) {
-      var t = a.text || '', m;
+      var t = coreNorm(a.text || '').trim(), m;
       if (hasCJK(t)) {
         var cm;
-        if ((cm = t.match(/^(?:攻击)?附加\s*(\d+(?:\.\d+)?)\s*[-–—~～至]\s*(\d+(?:\.\d+)?)\s*(物理|冰霜|火焰|闪电|混沌)?\s*伤害/))) {
+        if ((cm = t.match(/^(?:攻击)?附加\s*(\d+(?:\.\d+)?)\s*[-–—~～至]\s*(\d+(?:\.\d+)?)\s*(?:点)?\s*(物理|冰冷|冰霜|火焰|闪电|混沌)?\s*伤害/))) {
           var cmn = parseFloat(cm[1]), cmx = parseFloat(cm[2]), cel = CN_FLAT[cm[3] || '物理'];
           if (!flatBy[cel]) { flatBy[cel] = { mn: 0, mx: 0 }; flatTypes++; }
           flatBy[cel].mn += cmn; flatBy[cel].mx += cmx;
           sumMin += cmn; sumMax += cmx; avg += (cmn + cmx) / 2;
         } else if ((cm = t.match(/\+\s*(\d+)\s*精魂/))) spirit += parseInt(cm[1], 10);
-        else if ((cm = t.match(/\+\s*(\d+)\s*生命上限/))) life += parseInt(cm[1], 10);
-        else if ((cm = t.match(/(?:生命上限提高|提高\s*)(\d+(?:\.\d+)?)%\s*(?:生命上限)?/)) && /生命/.test(t)) lifePct += parseFloat(cm[1]);
-        else if ((cm = t.match(/\+\s*(\d+)\s*能量护盾(?:上限)?/))) es += parseInt(cm[1], 10);
-        else if ((cm = t.match(/\+\s*(\d+)\s*魔力上限/))) mana += parseInt(cm[1], 10);
-        else if ((cm = t.match(/\+\s*(\d+)\s*(?:全属性|所有属性|全部属性)/))) attr += parseInt(cm[1], 10) * 3;
-        else if ((cm = t.match(/\+\s*(\d+)\s*(力量|敏捷|智慧)/))) attr += parseInt(cm[1], 10);
-        else if ((cm = t.match(/\+?\s*(\d+)\s*所有\s*[\u4e00-\u9fff]{0,4}技能等级/)) || (cm = t.match(/\+\s*(\d+)\s*[\u4e00-\u9fff]{0,4}技能等级/))) skillLvl += parseInt(cm[1], 10);
-        else if ((cm = t.match(/\+\s*(\d+)%\s*(?:所有\s*)?(?:元素\s*)?抗性/))) {
-          var rv = parseInt(cm[1], 10);
-          if (/元素|所有/.test(t)) { res.fire += rv; res.cold += rv; res.lightning += rv; } else { res.fire += rv; res.cold += rv; res.lightning += rv; res.chaos += rv; }
-        } else if ((cm = t.match(/\+\s*(\d+)%\s*(?:所有\s*)?(火焰|冰霜|闪电|混沌)抗性/))) {
-          res[CN_RES[cm[2]]] += parseInt(cm[1], 10);
-        } else if ((cm = t.match(/(火焰|冰霜|闪电|混沌)抗性\s*\+\s*(\d+)%/))) {
-          res[CN_RES[cm[1]]] += parseInt(cm[2], 10);
-        }
+        else if ((cm = t.match(/\+\s*(\d+)\s*(?:点)?\s*(?:最大)?生命(?:上限)?/))) life += parseInt(cm[1], 10);
+        else if ((cm = t.match(/(?:增加|提高)\s*(\d+(?:\.\d+)?)%\s*(?:的)?\s*(?:最大)?生命/)) ||
+                 (cm = t.match(/(?:最大)?生命(?:上限)?提高\s*(\d+(?:\.\d+)?)%/))) lifePct += parseFloat(cm[1]);
+        else if ((cm = t.match(/\+\s*(\d+)\s*(?:点)?\s*(?:最大)?能量护盾(?:上限)?/))) es += parseInt(cm[1], 10);
+        else if ((cm = t.match(/\+\s*(\d+)\s*(?:点)?\s*(?:最大)?魔力(?:上限)?/))) mana += parseInt(cm[1], 10);
+        else if ((cm = t.match(/\+\s*(\d+)\s*(?:点)?\s*(?:全属性|所有属性|全部属性)/))) attr += parseInt(cm[1], 10) * 3;
+        else if ((cm = t.match(/\+\s*(\d+)\s*(?:点)?\s*(力量|敏捷|智慧)/))) attr += parseInt(cm[1], 10);
+        else if ((cm = t.match(/\+\s*(\d+)\s*(?:点)?\s*(?:全部|所有)?[^\d，。;；]{0,8}?技能(?:宝石)?(?:的)?等级/))) skillLvl += parseInt(cm[1], 10);
+        else coreAddRes(t, res);
         return;
       }
       if ((m = t.match(/^Adds (\d+(?:\.\d+)?) to (\d+(?:\.\d+)?) (Physical|Cold|Fire|Lightning|Chaos) [Dd]amage(?: to Attacks)?$/))) {
