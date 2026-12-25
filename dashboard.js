@@ -1268,7 +1268,10 @@
       else sub.push({ k: '伤', v: rangeTxt, cls: 'c-dmg' });
       if (isFinite(aps)) sub.push({ k: '速', v: aps.toFixed(2), cls: 'c-ev' });
       if (isFinite(crit)) sub.push({ k: '暴', v: crit.toFixed(1) + '%', cls: 'c-crit' });
-      return { main: main, sub: sub, title: baseTitle.join(' · ') };
+      return { main: main, sub: sub, title: baseTitle.join(' · '), nums: {
+        dps: (isFinite(aps) && aps > 0) ? Math.round(avg * aps) : 0,
+        avg: avg, aps: isFinite(aps) ? aps : 0, crit: isFinite(crit) ? crit : 0
+      } };
     }
 
     /* 法杖 / 权杖等法系武器：接口不返回面板伤害，改提炼法术词缀 */
@@ -1305,7 +1308,9 @@
     if (spellLvl) parts.push('法术技能等级 +' + spellLvl);
     if (castSpeed) parts.push('施法速度提高 ' + coreFmt(castSpeed) + '%');
     extra.forEach(function (e) { parts.push('额外' + ({ Cold: '冰霜', Fire: '火焰', Lightning: '闪电', Chaos: '混沌' })[e.elem] + '伤害 ' + coreFmt(e.v) + '%'); });
-    if (!parts.length) return { none: true };
+    var extraPct = 0; extra.forEach(function (e) { extraPct += e.v; });
+    var spNums = { spellInc: incSpell, spellMore: moreSpell, castSpeed: castSpeed, spellLvl: spellLvl, extraPct: extraPct };
+    if (!parts.length) return { none: true, nums: spNums };
     var mainSp = (moreSpell || incSpell)
       ? { k: '法伤', v: (moreSpell ? '总增' + coreFmt(moreSpell) + '%' : '') + (incSpell ? (moreSpell ? ' / ' : '') + '+' + coreFmt(incSpell) + '%' : ''), cls: 'c-spell' }
       : (spellLvl ? { k: '法技', v: '+' + spellLvl, cls: 'c-spell' } : { k: '施速', v: '+' + coreFmt(castSpeed) + '%', cls: 'c-spell' });
@@ -1314,7 +1319,7 @@
     if (mainSp.k !== '施速' && castSpeed) subSp.push({ k: '施速', v: '+' + coreFmt(castSpeed) + '%', cls: 'c-spell' });
     var ex0 = extra[0];
     if (ex0 && subSp.length < 2) subSp.push({ k: '额外' + ({ Cold: '冰', Fire: '火', Lightning: '电', Chaos: '混' })[ex0.elem], v: coreFmt(ex0.v) + '%', cls: 'c-ar' });
-    return { main: mainSp, sub: subSp, title: '法系武器：' + parts.join(' · ') };
+    return { main: mainSp, sub: subSp, title: '法系武器：' + parts.join(' · '), nums: spNums };
   }
 
   function corePickProp(pm, re) {
@@ -1368,12 +1373,12 @@
 
   function coreArmourStat(s, pm) {
     var defs = [
-      { re: /^(?:Energy Shield|能量护盾(?:上限)?)$/i, k: '护盾', cls: 'c-es' },
-      { re: /^(?:Armour|护甲)$/i, k: '护甲', cls: 'c-ar' },
-      { re: /^(?:Evasion Rating|Evasion|闪避值|闪避)$/i, k: '闪避', cls: 'c-ev' },
-      { re: /^(?:Ward|符文结界|结界)$/i, k: '结界', cls: 'c-spell' }
+      { re: /^(?:Energy Shield|能量护盾(?:上限)?)$/i, k: '护盾', cls: 'c-es', nk: 'es' },
+      { re: /^(?:Armour|护甲)$/i, k: '护甲', cls: 'c-ar', nk: 'ar' },
+      { re: /^(?:Evasion Rating|Evasion|闪避值|闪避)$/i, k: '闪避', cls: 'c-ev', nk: 'ev' },
+      { re: /^(?:Ward|符文结界|结界)$/i, k: '结界', cls: 'c-spell', nk: 'ward' }
     ];
-    var stats = [], title = [];
+    var stats = [], title = [], nums = {};
     defs.forEach(function (d) {
       var raw = corePickProp(pm, d.re);
       if (!raw) return;
@@ -1381,11 +1386,14 @@
       if (!m) return;
       stats.push({ k: d.k, v: coreFmt(parseFloat(m[0])), cls: d.cls });
       title.push(d.k + ' ' + m[0]);
+      nums[d.nk] = parseFloat(m[0]);
     });
     var blk = corePickProp(pm, /^(?:Block chance|格挡率|格挡)$/i);
     if (blk) {
       stats.push({ k: '格挡', v: String(blk).replace(/^\+\s*/, ''), cls: 'c-block' });
       title.push('格挡率 ' + blk);
+      var bm = String(blk).match(/\d+(?:\.\d+)?/);
+      if (bm) nums.block = parseFloat(bm[0]);
     }
     var helmet = isHelmetSale(s);
     if (helmet) {
@@ -1424,11 +1432,12 @@
       });
       if (crit) stats.push({ k: '暴击', v: '+' + coreFmt(crit) + '%', cls: 'c-crit', title: '暴击率 +' + coreFmt(crit) + '%' });
       if (minionLvl) stats.push({ k: '召唤', v: '+' + minionLvl, cls: 'c-skill', title: '召唤生物技能等级 +' + minionLvl });
+      nums.resTotal = resTotal; nums.crit = crit; nums.minionLvl = minionLvl;
     }
-    if (!stats.length) return { none: true };
+    if (!stats.length) return { none: true, nums: nums };
     var q = corePickProp(pm, /^(?:Quality|品质)$/i);
     if (q) title.push('品质 ' + q);
-    return { main: stats[0], sub: stats.slice(1), title: title.join(' · '), wrap: helmet && stats.length > 3 };
+    return { main: stats[0], sub: stats.slice(1), title: title.join(' · '), wrap: helmet && stats.length > 3, nums: nums };
   }
 
   function coreAccessoryStat(s) {
@@ -1495,21 +1504,29 @@
     if (skillLvl) stats.push({ k: '技能', v: '+' + skillLvl, cls: 'c-skill' });
     if (es) stats.push({ k: '护盾', v: '+' + es, cls: 'c-es' });
     if (mana) stats.push({ k: '魔力', v: '+' + mana, cls: 'c-mana' });
-    if (!stats.length) return { none: true };
+    var accNums = {
+      flatAvg: avg, flatMin: sumMin, flatMax: sumMax, spirit: spirit, life: life, lifePct: lifePct,
+      es: es, mana: mana, attr: attr, skillLvl: skillLvl, resTotal: resTotal
+    };
+    if (!stats.length) return { none: true, nums: accNums };
     var main = stats[0];
     var titleParts = [];
     if (main.title) titleParts.push(main.title);
     stats.slice(1).forEach(function (x) { titleParts.push((x.title || (x.k + ' ' + x.v))); });
-    return { main: main, sub: stats.slice(1, 3), title: titleParts.join(' · ') };
+    return { main: main, sub: stats.slice(1, 3), title: titleParts.join(' · '), nums: accNums };
+  }
+
+  function coreStatData(s) {
+    var coarse = EX.classifyItem ? EX.classifyItem(s.rawItem || s) : '';
+    if ((!coarse || coarse === '其他') && s.category) coarse = s.category;
+    if (coarse === '武器') return coreWeaponStat(s, corePropMap(s));
+    if (coarse === '防具') return coreArmourStat(s, corePropMap(s));
+    if (coarse === '首饰' || coarse === '珠宝') return coreAccessoryStat(s);
+    return null;
   }
 
   function coreStatHtml(s) {
-    var coarse = EX.classifyItem ? EX.classifyItem(s.rawItem || s) : '';
-    if ((!coarse || coarse === '其他') && s.category) coarse = s.category;
-    var res = null;
-    if (coarse === '武器') res = coreWeaponStat(s, corePropMap(s));
-    else if (coarse === '防具') res = coreArmourStat(s, corePropMap(s));
-    else if (coarse === '首饰' || coarse === '珠宝') res = coreAccessoryStat(s);
+    var res = coreStatData(s);
     if (!res || res.none || !res.main) return '<span class="core-none">—</span>';
     var html = '<div class="core-stat" title="' + esc(res.title || '') + '">' +
       '<div class="core-main ' + res.main.cls + '"><span class="ck">' + esc(res.main.k) + '</span><b>' + esc(res.main.v) + '</b></div>';
@@ -1519,6 +1536,382 @@
       }).join('<span class="dot">·</span>') + '</div>';
     }
     return html + '</div>';
+  }
+
+  /* ================= 参考定价：依据账本内同类历史成交估价 ================= */
+
+  /* 参与相似度比较的核心属性权重（键对应 core*Stat 返回的 nums） */
+  var PRICE_STAT_W = {
+    dps: 3.2, avg: 0.6, aps: 0.5, crit: 0.6,
+    es: 2.0, ar: 1.4, ev: 1.4, ward: 0.6, block: 0.8,
+    resTotal: 2.0, life: 2.0, lifePct: 0.8, spirit: 1.2, attr: 0.7,
+    flatAvg: 1.6, mana: 0.4, skillLvl: 1.3, minionLvl: 1.3,
+    spellInc: 1.4, spellMore: 1.6, castSpeed: 0.6, spellLvl: 1.3, extraPct: 1.0
+  };
+  var priceFeatCache = {};
+
+  function confText(c) {
+    var zh = { high: '高', mid: '中', low: '低' }, en = { high: 'High', mid: 'Medium', low: 'Low' };
+    return (isEnLang() ? en : zh)[c] || c || '';
+  }
+  function divUnit() { return isEnLang() ? 'div' : '神圣石'; }
+  function priceBaseCurLabel() {
+    if (effGame() === 'poe1') return isEnLang() ? 'chaos' : '混沌石';
+    return isEnLang() ? 'exalted' : '崇高石';
+  }
+  function fmtDivNum(d) {
+    if (d == null || !isFinite(d)) return '—';
+    if (d >= 1000) return Math.round(d).toLocaleString('en-US');
+    if (d >= 10) return String(Math.round(d * 10) / 10);
+    if (d >= 1) return String(Math.round(d * 100) / 100);
+    return String(Math.round(d * 1000) / 1000);
+  }
+  /* 展示用：折合价 ≥ 0.5 神圣石时用神圣石，否则用基础通货更直观 */
+  function fmtPriceFromEx(ex) {
+    if (ex == null || !isFinite(ex)) return '—';
+    var div = ex / divRate();
+    if (div >= 0.5) return fmtDivNum(div) + ' ' + divUnit();
+    if (effGame() === 'poe1') {
+      var cr = Number(state.settings.rates && state.settings.rates.chaos) || 1;
+      return fmtDivNum(ex / cr) + ' ' + priceBaseCurLabel();
+    }
+    return fmtEx(ex) + ' ' + priceBaseCurLabel();
+  }
+  function divFillAmt(d) {
+    if (d >= 20) return Math.round(d);
+    if (d >= 2) return Math.round(d * 10) / 10;
+    if (d >= 0.5) return Math.round(d * 100) / 100;
+    return Math.round(d * 1000) / 1000;
+  }
+  /* 把参考价折算成适合填进「成交价」输入框的金额与通货 */
+  function priceFill(ex) {
+    var div = ex / divRate();
+    if (div >= 0.5) return { amount: divFillAmt(div), currency: 'divine' };
+    if (effGame() === 'poe1') {
+      var cr = Number(state.settings.rates && state.settings.rates.chaos) || 1;
+      var c = ex / cr;
+      return { amount: c >= 2 ? Math.round(c * 10) / 10 : Math.max(0.1, Math.round(c * 100) / 100), currency: 'chaos' };
+    }
+    return { amount: Math.max(1, Math.round(ex)), currency: 'exalted' };
+  }
+
+  /* 把一条成交记录提炼成用于比较的特征：基底/传奇标识、核心属性数值、词缀类型、物等、污染、赛季、时间 */
+  function priceFeat(s) {
+    if (!s) return null;
+    var ck = s.id || '';
+    if (ck && priceFeatCache[ck]) return priceFeatCache[ck];
+    var rarity = s.rarity || '';
+    var normName = coreNorm(rarity === '传奇' ? (s.name || s.typeLine || s.baseType) : (s.typeLine || s.baseType || s.name)).toLowerCase().replace(/\s+/g, ' ').trim();
+    var icon = String((s.icon || (s.rawItem && s.rawItem.icon)) || '').split('?')[0].trim();
+    var stats = coreStatData(s);
+    var nums = (stats && stats.nums) || {};
+    var cats = {};
+    affOf(s).cats.forEach(function (c) { if (c.key !== 'other' && c.count) cats[c.key] = c.count; });
+    var affs = [];
+    affOf(s).affixes.forEach(function (a) {
+      if (a.kind === 'rune') return; /* 符文等辅助词缀不参与相似度比较 */
+      var zh = coreNorm(String(a.zh || (EX.modZh ? EX.modZh(a.text) : a.text) || ''));
+      if (!zh) return;
+      /* 手动粘贴文本解析时，装备部位 / 基础属性行也可能被归入词缀，这里过滤掉 */
+      if (/^(?:[^:：]{1,10}[:：]\s*[\d.,%]+|(?:头盔|手套|鞋子|长靴|胸甲|盾牌|法器|戒指|项链|护身符|珠宝|腰带|长杖|法杖|权杖|弓|弩|剑|匕首|钉锤|锤|斧|矛|连枷|陷阱|魔符|地图|碑牌|通货|能量护盾|护甲|闪避值|闪避|格挡率|格挡|品质|物品等级|需求|插槽))$/.test(zh)) return;
+      var nums = (zh.match(/\d+(?:\.\d+)?/g) || []).map(Number);
+      affs.push({ key: priceAffixKey(zh), num: nums.length ? nums[0] : null });
+    });
+    var cat = '', season = '';
+    try { cat = effCat(s); } catch (e) { cat = s.category || ''; }
+    try { season = seasonOf(s); } catch (e) { season = s.season || ''; }
+    var f = {
+      key: rarity + '|' + (icon || ('t:' + normName)),
+      hasIcon: !!icon,
+      normName: normName,
+      rarity: rarity,
+      cat: cat || '其他',
+      season: season,
+      ilvl: (s.ilvl != null && isFinite(Number(s.ilvl))) ? Number(s.ilvl) : null,
+      corrupted: !!s.corrupted,
+      time: Number(s.time) || 0,
+      nums: nums,
+      cats: cats,
+      affs: affs
+    };
+    if (ck) priceFeatCache[ck] = f;
+    return f;
+  }
+
+  /* 词缀文本归一成「词缀类型」键：去掉数值、百分号与常见修饰词，保留是否百分比词缀 */
+  function priceAffixKey(zh) {
+    var pct = /[%％]/.test(zh) ? '|p' : '';
+    var k = String(zh || '')
+      .replace(/\d+(?:\.\d+)?/g, '')
+      .replace(/[%％]/g, '')
+      .replace(/增加|提高|减少|降低|更多|最大|所有|全部|于|的/g, '')
+      .replace(/[\s+\-,，。.;；:：()（）]/g, '');
+    return k + pct;
+  }
+
+  /* 两条词缀是否同类（同键）；同类时给出 0.55~1 的相似度（数值越接近越高） */
+  function priceAffPair(a, b) {
+    if (a.key !== b.key) return 0;
+    var vs = 1;
+    if (a.num != null && b.num != null) {
+      var mx = Math.max(Math.abs(a.num), Math.abs(b.num));
+      if (mx > 0) vs = Math.min(Math.abs(a.num), Math.abs(b.num)) / mx;
+    }
+    return 0.55 + 0.45 * vs;
+  }
+
+  /* 两条物品的词缀匹配度：贪心配对同类词缀后，按「匹配得分之和 / 较多一方的词缀数」计分 */
+  function priceAffSim(t, c) {
+    var a = t.affs || [], b = c.affs || [];
+    if (!a.length && !b.length) return null;
+    var pairs = [];
+    for (var i = 0; i < a.length; i++) {
+      for (var j = 0; j < b.length; j++) {
+        var s = priceAffPair(a[i], b[j]);
+        if (s > 0) pairs.push({ i: i, j: j, s: s });
+      }
+    }
+    pairs.sort(function (x, y) { return y.s - x.s; });
+    var usedA = {}, usedB = {}, total = 0;
+    pairs.forEach(function (p) {
+      if (usedA[p.i] || usedB[p.j]) return;
+      usedA[p.i] = 1; usedB[p.j] = 1; total += p.s;
+    });
+    return total / Math.max(a.length, b.length);
+  }
+
+  function priceStatSim(a, b) {
+    var wsum = 0, ssum = 0;
+    Object.keys(PRICE_STAT_W).forEach(function (k) {
+      var x = Number(a[k]) || 0, y = Number(b[k]) || 0;
+      if (!x && !y) return;
+      var w = PRICE_STAT_W[k], r;
+      if (x > 0 && y > 0) r = Math.min(x, y) / Math.max(x, y);
+      else if (x > 0) r = 0;
+      else r = 0.2;
+      wsum += w; ssum += w * r;
+    });
+    return wsum > 0 ? ssum / wsum : null;
+  }
+
+  function priceCatSim(a, b) {
+    var keys = {};
+    Object.keys(a).forEach(function (k) { keys[k] = 1; });
+    Object.keys(b).forEach(function (k) { keys[k] = 1; });
+    var inter = 0, uni = 0;
+    Object.keys(keys).forEach(function (k) {
+      var x = a[k] || 0, y = b[k] || 0;
+      inter += Math.min(x, y); uni += Math.max(x, y);
+    });
+    if (!uni) return 0.5;
+    return inter / uni;
+  }
+
+  function priceSim(t, c) {
+    var modSim = priceAffSim(t, c);
+    var statSim = priceStatSim(t.nums, c.nums);
+    var jac = priceCatSim(t.cats, c.cats);
+    var ilvlSim = (t.ilvl != null && c.ilvl != null) ? (1 - Math.min(1, Math.abs(t.ilvl - c.ilvl) / 20)) : 0.6;
+    var corSim = (t.corrupted === c.corrupted) ? 1 : 0.3;
+    if (modSim != null) {
+      /* 词缀匹配度是主信号；有核心属性时核心属性占约四分之一；没有核心属性（如珠宝/传奇）时词缀权重更高 */
+      var wMod = statSim != null ? 0.55 : 0.79;
+      return wMod * modSim + 0.08 * jac + 0.07 * ilvlSim + 0.06 * corSim + (statSim != null ? 0.24 * statSim : 0);
+    }
+    if (statSim != null) return 0.68 * statSim + 0.14 * jac + 0.10 * ilvlSim + 0.08 * corSim;
+    return 0.58 * jac + 0.30 * ilvlSim + 0.12 * corSim;
+  }
+
+  /* 判断「同一条成交被重复录入」的签名：同图标 + 同价格 + 同词缀数值 + 同物等/污染状态 */
+  function priceDupKey(s) {
+    if (!s) return '';
+    var icon = String((s.icon || (s.rawItem && s.rawItem.icon)) || '').split('?')[0].trim();
+    var arr = (s.rawItem && s.rawItem.explicitMods) || [];
+    var nums = [];
+    for (var i = 0; i < arr.length; i++) {
+      var d = arr[i];
+      if (d && typeof d === 'object') d = d.description || '';
+      var ms = String(d || '').match(/\d+(?:\.\d+)?/g);
+      if (ms) for (var j = 0; j < ms.length; j++) nums.push(parseFloat(ms[j]));
+    }
+    nums.sort(function (a, b) { return a - b; });
+    var p = s.price || {};
+    return [icon, Number(p.amount) || 0, EX.normCurrency(p.currency || ''), s.ilvl != null ? s.ilvl : '', s.corrupted ? 1 : 0, nums.join(',')].join('|');
+  }
+
+  /* 估价主函数：返回加权参考价、区间、可信度与对比成交列表；没有相近成交时返回 null */
+  function priceEstimate(s, opts) {
+    opts = opts || {};
+    var t = priceFeat(s);
+    if (!t) return null;
+    var season = t.season;
+    var selfDup = priceDupKey(s);
+    var seenDup = {};
+    var items = [];
+    state.sales.forEach(function (x) {
+      if (!x || x.id === s.id) return;
+      if (!x.price || !(Number(x.price.amount) > 0)) return;
+      var fx = exOf(x);
+      if (fx == null || !isFinite(fx) || fx <= 0) return;
+      var f = priceFeat(x);
+      if (!f) return;
+      var dk = priceDupKey(x);
+      /* 同一条成交被中/英两次录入的重复记录：既不能当自己的参考，也不重复计入权重 */
+      if (selfDup && dk === selfDup) return;
+      if (seenDup[dk]) return;
+      seenDup[dk] = 1;
+      items.push({ sale: x, f: f, ex: fx });
+    });
+    function pick(pred, sameSeason) {
+      return items.filter(function (it) {
+        if (!pred(it.f)) return false;
+        return sameSeason ? it.f.season === season : true;
+      });
+    }
+    function anyCross(arr) { return arr.some(function (it) { return it.f.season !== season; }); }
+
+    var scope = 'base', cands = [], crossSeason = false;
+    /* 粘贴 item 文本补录时没有图标：按「稀有度 + 规范化名称/基底」匹配账本里的同基底成交 */
+    var sameBase = function (f) { return f.key === t.key || (!t.hasIcon && f.normName === t.normName && f.rarity === t.rarity); };
+    cands = pick(sameBase, true);
+    if (cands.length < 2) {
+      var allBase = pick(sameBase, false);
+      if (allBase.length > cands.length) {
+        cands = allBase;
+        crossSeason = anyCross(cands);
+      }
+    }
+    if (!cands.length && t.rarity !== '传奇' && !opts.baseOnly) {
+      /* 没有同基底成交时，退而参考同类目、同稀有度且属性/词缀非常接近的成交 */
+      scope = 'category';
+      var sameCat = function (f) { return f.cat === t.cat && f.rarity === t.rarity; };
+      cands = pick(sameCat, true);
+      if (cands.length < 2) {
+        var allCat = pick(sameCat, false);
+        if (allCat.length > cands.length) {
+          cands = allCat;
+          crossSeason = anyCross(cands);
+        }
+      }
+    }
+    if (!cands.length) return null;
+
+    var minSim = scope === 'base' ? 0.25 : 0.68;
+    var scored = [];
+    cands.forEach(function (it) {
+      var sim = priceSim(t, it.f);
+      if (sim >= minSim) scored.push({ id: it.sale.id, sale: it.sale, f: it.f, ex: it.ex, sim: sim });
+    });
+    scored.sort(function (a, b) { return (b.sim - a.sim) || (b.ex - a.ex); });
+    scored = scored.slice(0, scope === 'base' ? 8 : 5);
+    if (!scored.length) return null;
+
+    var refTime = t.time || Date.now();
+    var totW = 0, sumWSim = 0, maxSim = 0;
+    scored.forEach(function (c) {
+      var age = (refTime && c.f.time) ? Math.max(0, (refTime - c.f.time) / 86400000) : 0;
+      var rec = 0.7 + 0.3 * Math.exp(-age / 90);
+      c.w = Math.pow(Math.max(0.05, c.sim), 2) * rec * (c.f.season === season ? 1 : 0.7);
+      totW += c.w;
+      sumWSim += c.w * c.sim;
+      if (c.sim > maxSim) maxSim = c.sim;
+    });
+    /* 参考价取「按相似度加权的价格中位数」，比加权平均更能抵抗异常成交价 */
+    var byEx = scored.slice().sort(function (a, b) { return a.ex - b.ex; });
+    var acc = 0, estEx = byEx[byEx.length - 1].ex;
+    for (var i = 0; i < byEx.length; i++) {
+      acc += byEx[i].w / totW;
+      if (acc >= 0.5) { estEx = byEx[i].ex; break; }
+    }
+    function uq(p) {
+      var idx = Math.min(byEx.length - 1, Math.max(0, Math.floor(p * byEx.length)));
+      return byEx[idx].ex;
+    }
+    var loEx = uq(0.2), hiEx = uq(0.8);
+    if (loEx > estEx) loEx = estEx;
+    if (hiEx < estEx) hiEx = estEx;
+    if (byEx.length === 1) {
+      loEx = estEx * 0.8; hiEx = estEx * 1.25;
+    } else if (hiEx === loEx) {
+      loEx = Math.min(loEx, estEx * 0.85); hiEx = Math.max(hiEx, estEx * 1.18);
+    }
+
+    var avgSim = sumWSim / totW;
+    var n = scored.length;
+    var conf = (n >= 3 && maxSim >= 0.8) ? 'high' : (((n >= 2 && maxSim >= 0.62) || maxSim >= 0.88) ? 'mid' : 'low');
+    if (scope === 'category' || crossSeason) {
+      if (conf === 'high') conf = 'mid';
+      else if (conf === 'mid') conf = 'low';
+    }
+
+    var comps = scored.slice(0, 5).map(function (c) {
+      return {
+        id: c.id, name: c.sale.name, typeLine: c.sale.typeLine, price: c.sale.price,
+        ex: c.ex, sim: c.sim, time: c.sale.time, sameSeason: c.f.season === season
+      };
+    });
+    return {
+      ex: estEx, loEx: loEx, hiEx: hiEx, n: n, avgSim: avgSim, conf: conf,
+      scope: scope, crossSeason: crossSeason, comps: comps
+    };
+  }
+
+  /* 详情页的「参考定价」模块 */
+  function priceGuideHtml(s) {
+    var en = isEnLang();
+    var h4 = '<h4>' + (en ? 'Reference Price' : '参考定价') + '</h4>';
+    var est = null;
+    try { est = priceEstimate(s); } catch (e) { est = null; }
+    if (!est) {
+      return h4 + '<div class="pricing-card none">' +
+        '<div class="pg-empty">' + (en
+          ? 'Not enough comparable sales in your ledger yet (same base, or same unique, with similar stats) to estimate a price.'
+          : '账本里还没有足够相近的历史成交（同基底 / 同传奇，且核心属性接近），暂时算不出参考价。') + '</div>' +
+        '<div class="pg-note">' + (en
+          ? 'Keep recording sales — once similar items show up, a reference price appears here automatically.'
+          : '继续积累同类装备的成交记录，出现相近成交后这里会自动给出参考价。') + '</div></div>';
+    }
+    var tgtLabel = (s.rarity === '传奇' ? (s.name || s.typeLine) : (s.typeLine || s.baseType || s.name)) || '';
+    var scopeTxt = est.scope === 'base'
+      ? (en ? (s.rarity === '传奇' ? 'same unique' : 'same base') + ' · ' + esc(tgtLabel)
+            : (s.rarity === '传奇' ? '同款传奇 · ' : '同基底 · ') + esc(tgtLabel))
+      : (en ? 'same category & rarity with close stats' : '同类目同稀有度、属性接近的替代参考');
+    var compsHtml = est.comps.map(function (c) {
+      var meta = [];
+      if (c.sameSeason === false) meta.push(en ? 'other season' : '其他赛季');
+      if (c.time) meta.push(fmtTime(c.time));
+      return '<button type="button" class="pg-comp" data-open-id="' + esc(c.id) + '" title="' + (en ? 'Open this sale' : '查看这条成交') + '">' +
+        '<span class="pg-comp-title"><span class="pg-comp-name">' + esc(c.name || c.typeLine || '—') + '</span>' +
+          (c.typeLine && c.name && c.name !== c.typeLine ? '<span class="pg-comp-type">' + esc(c.typeLine) + '</span>' : '') + '</span>' +
+        '<span class="pg-comp-meta">' + esc(meta.join(' · ')) + '</span>' +
+        '<span class="pg-comp-sim" title="' + (en ? 'Similarity to this item' : '与当前物品的相似度') + '">' + Math.round(c.sim * 100) + '%</span>' +
+        '<span class="pg-comp-price">' + currIconHtml(c.price && c.price.currency) + '<span>' + esc(EX.fmtPrice(c.price)) + '</span></span>' +
+      '</button>';
+    }).join('');
+    var more = est.n > est.comps.length
+      ? '<div class="pg-more">' + (en ? '+ ' + (est.n - est.comps.length) + ' more comparable sales not listed' : '另有 ' + (est.n - est.comps.length) + ' 条同类成交未列出') + '</div>'
+      : '';
+    return h4 +
+      '<div class="pricing-card">' +
+        '<div class="pg-head">' +
+          '<div>' +
+            '<div class="pg-label">' + (en ? 'Reference price (estimated from your own sales)' : '参考成交价（按你账本同类成交估算）') + '</div>' +
+            '<div class="pg-price">≈ ' + esc(fmtPriceFromEx(est.ex)) + '</div>' +
+            '<div class="pg-range">' + (en ? 'Typical range ' : '常见区间 ') + esc(fmtPriceFromEx(est.loEx)) + ' – ' + esc(fmtPriceFromEx(est.hiEx)) + '</div>' +
+          '</div>' +
+          '<div class="pg-badges"><span class="pg-badge conf-' + esc(est.conf) + '">' + (en ? 'Confidence: ' : '可信度：') + esc(confText(est.conf)) + '</span></div>' +
+        '</div>' +
+        '<div class="pg-src">' + (en
+          ? 'Based on ' + est.n + ' comparable sales in your ledger · ' + scopeTxt + (est.crossSeason ? ' · includes other seasons' : '')
+          : '基于账本内 ' + est.n + ' 条同类成交 · ' + scopeTxt + (est.crossSeason ? ' · 含其他赛季成交' : '')) + '</div>' +
+        (est.conf === 'low' ? '<div class="pg-warn">' + (en
+          ? 'Comparable sales are few or not close enough — treat this only as a rough reference.'
+          : '相近成交较少或差异较大，这个参考价只能当粗略方向。') + '</div>' : '') +
+        '<div class="pg-comps">' + compsHtml + '</div>' + more +
+        '<div class="pg-note">' + (en
+          ? 'Method: similarity by affix types & values, key stats, item level and corruption; the nearest similar sales are weighted (by similarity and recency) and the estimate is their weighted median, with the range from their typical spread. Reflects only your own past sales (not current listings); rolls, buyers and circumstances can move real prices away from it.'
+          : '算法：按词缀类型与数值、核心属性、物品等级与污染状态计算相似度，取最相近的同类成交并按相似度与时间加权，参考价取加权中位数、区间取这些成交的常见价格范围。只反映你自己的历史成交（不含当前市集挂单）；词缀 roll、买家与成交场景不同都会让实际价格偏离，建议结合区间判断。') + '</div>' +
+      '</div>';
   }
 
   function rowHtml(s) {
@@ -2409,6 +2802,7 @@
         ? '正在从交易站补全词缀等阶（T 级：前缀/后缀），完成后自动刷新…'
         : '鼠标悬停在词缀上可查看前缀/后缀、词缀名、等阶与词条分类') + '</div>' +
       socketedHtml +
+      priceGuideHtml(s) +
       '<h4>交易信息</h4>' +
       metaStrip +
       '<details class="raw-details"><summary>原始数据 (JSON)</summary><pre>' + esc(JSON.stringify(s.rawItem || {}, null, 2)) + '</pre></details>' +
@@ -2511,6 +2905,48 @@
     }).join('');
   }
 
+  /* 依据账本内同类成交估算当前输入物品的参考价，显示在「手动补录」弹窗里 */
+  function refreshAddPriceHint() {
+    var box = $('addPriceHint');
+    if (!box) return;
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    var text = ($('addText') && $('addText').value) || '';
+    if (!text.trim()) return;
+    /* 必须像游戏里复制出来的物品文本（或交易站物品 JSON），避免把随手输入当成装备去估价 */
+    if (!/稀有度\s*[:：]|Rarity\s*[:：]|物品类别\s*[:：]|Item Class\s*[:：]|"explicitMods"|"typeLine"/i.test(text)) return;
+    var item = null;
+    try { item = EX.parseItemText(text); } catch (e) { item = null; }
+    if (!item || !(item.typeLine || item.name)) return;
+    var season = ($('addSeason') && $('addSeason').value.trim()) || state.settings.currentSeason || DEFAULT_SEASON;
+    var rec = null;
+    try {
+      rec = EX.normalizeRecord({ item: item, price: { amount: 1, currency: 'divine' } }, { source: 'manual', time: Date.now(), season: season, id: '__draft__' });
+    } catch (e) { rec = null; }
+    if (!rec) return;
+    rec.season = season;
+    var est = null;
+    try { est = priceEstimate(rec, { excludeId: '__draft__' }); } catch (e) { est = null; }
+    /* 清理临时草稿的特征缓存，避免占用内存或串数据 */
+    delete affCache['__draft__']; delete priceFeatCache['__draft__']; delete detailCatCache['__draft__'];
+    var en = isEnLang();
+    box.classList.remove('hidden');
+    if (!est) {
+      box.innerHTML = '<span class="ph-none">' + (en ? 'No comparable sales in your ledger yet — no reference price.' : '账本里暂无同类成交，暂时给不出参考价。') + '</span>';
+      return;
+    }
+    box.innerHTML = '<span class="ph-main">' + (en ? 'Reference price: ' : '参考定价：') + '<b>≈ ' + esc(fmtPriceFromEx(est.ex)) + '</b></span>' +
+      '<span class="ph-sub">' + (en ? 'range ' : '区间 ') + esc(fmtPriceFromEx(est.loEx)) + ' – ' + esc(fmtPriceFromEx(est.hiEx)) +
+      ' · ' + est.n + (en ? ' similar sales · confidence ' : ' 条同类成交 · 可信度 ') + esc(confText(est.conf)) + '</span>' +
+      '<button type="button" class="btn ghost ph-fill" id="addPriceFill">' + (en ? 'Use this price' : '填入参考价') + '</button>';
+    var fill = priceFill(est.ex);
+    var btn = $('addPriceFill');
+    if (btn) btn.addEventListener('click', function () {
+      if ($('addAmount')) $('addAmount').value = fill.amount;
+      if ($('addCurrency')) $('addCurrency').value = fill.currency;
+    });
+  }
+
   function openAdd() {
     $('addText').value = '';
     $('addAmount').value = '';
@@ -2518,6 +2954,7 @@
     $('addTime').value = toLocalInput(Date.now());
     $('addNote').value = '';
     if ($('addSeason')) $('addSeason').value = state.settings.currentSeason || DEFAULT_SEASON;
+    if ($('addPriceHint')) { $('addPriceHint').classList.add('hidden'); $('addPriceHint').innerHTML = ''; }
     fillCatSelect($('addCat'));
     $('addOverlay').classList.remove('hidden');
     if (I18N) I18N.apply();
@@ -2752,6 +3189,14 @@
       changeLang(state.settings.lang === 'en' ? 'zh' : 'en', true);
     });
     $('addSave').addEventListener('click', saveAdd);
+    var addTextEl = $('addText');
+    var addHintTmr = null;
+    function queueAddPriceHint() {
+      clearTimeout(addHintTmr);
+      addHintTmr = setTimeout(refreshAddPriceHint, 180);
+    }
+    if (addTextEl) addTextEl.addEventListener('input', queueAddPriceHint);
+    if ($('addSeason')) $('addSeason').addEventListener('input', queueAddPriceHint);
     $('btnExportCsv').addEventListener('click', exportCsv);
     $('btnExportJson').addEventListener('click', exportJson);
     $('btnSettings').addEventListener('click', openSettings);
@@ -2839,6 +3284,14 @@
     mqEl.addEventListener('input', function () {
       clearTimeout(mtmr);
       mtmr = setTimeout(function () { filters.mq = mqEl.value || ''; renderModsView(); }, 120);
+    });
+
+    /* 参考定价里点击对比成交 → 打开那条成交的详情 */
+    if ($('detailBody')) $('detailBody').addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('[data-open-id]') : null;
+      if (!b) return;
+      var cid = b.getAttribute('data-open-id');
+      if (cid && cid !== currentDetailId) openDetail(cid);
     });
 
     $('tbody').addEventListener('click', function (ev) {
